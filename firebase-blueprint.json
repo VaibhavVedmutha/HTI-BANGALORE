@@ -1,0 +1,560 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator directory entry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "createdAt"]
+    },
+    "AllowedBuyer": {
+      "title": "AllowedBuyer",
+      "description": "Admin-managed permitted wholesale customer mobile number record (PII isolated to admin).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "phoneDigits": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 15,
+          "pattern": "^[0-9]+$"
+        },
+        "phoneE164": {
+          "type": "string",
+          "minLength": 11,
+          "maxLength": 16
+        },
+        "phoneHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "firmName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "phoneDigits",
+        "phoneE164",
+        "phoneHash",
+        "customerName",
+        "firmName",
+        "city",
+        "notes",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BuyerAccessFlag": {
+      "title": "BuyerAccessFlag",
+      "description": "PII-free SHA-256 hash lookup flag enabling real-time mobile permission checks without exposing customer phone numbers.",
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hash", "isActive", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Wholesale product category such as Jackets, Cardigans, or Sweaters.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "slug", "description", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Wholesale apparel SKU with admin-controlled stock quantity and selectable viewer order quantities.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "fabric": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "sizeRange": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "colors": {
+          "type": "array"
+        },
+        "wholesalePrice": {
+          "type": "number"
+        },
+        "mrp": {
+          "type": "number"
+        },
+        "packSize": {
+          "type": "number"
+        },
+        "minOrderQty": {
+          "type": "number"
+        },
+        "stockQty": {
+          "type": "number"
+        },
+        "qtyOptions": {
+          "type": "array"
+        },
+        "showStockQty": {
+          "type": "boolean"
+        },
+        "isVisible": {
+          "type": "boolean"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "sku",
+        "name",
+        "categoryId",
+        "categoryName",
+        "description",
+        "fabric",
+        "sizeRange",
+        "colors",
+        "wholesalePrice",
+        "mrp",
+        "packSize",
+        "minOrderQty",
+        "stockQty",
+        "qtyOptions",
+        "showStockQty",
+        "isVisible",
+        "imageUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WholesaleOrder": {
+      "title": "WholesaleOrder",
+      "description": "Wholesale purchase order submitted by an authenticated dealer.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "buyerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "buyerEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "firmName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "buyerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "gstNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "packed", "dispatched", "cancelled"]
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "totalPieces": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "stockDeducted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "orderNumber",
+        "buyerUid",
+        "buyerEmail",
+        "firmName",
+        "buyerName",
+        "phone",
+        "city",
+        "gstNumber",
+        "notes",
+        "status",
+        "itemCount",
+        "totalPieces",
+        "totalAmount",
+        "stockDeducted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderLineItem": {
+      "title": "OrderLineItem",
+      "description": "Individual product line item belonging to a wholesale order.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "buyerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "packSize": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "lineTotal": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "buyerUid",
+        "productId",
+        "sku",
+        "productName",
+        "categoryName",
+        "unitPrice",
+        "packSize",
+        "quantity",
+        "lineTotal",
+        "createdAt"
+      ]
+    },
+    "StorefrontSettings": {
+      "title": "StorefrontSettings",
+      "description": "Publicly readable catalog configuration without sensitive admin secrets.",
+      "type": "object",
+      "properties": {
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "currencySymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6
+        },
+        "dispatchNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "requirePasscode": {
+          "type": "boolean"
+        },
+        "passcodeHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "shopName",
+        "tagline",
+        "currencySymbol",
+        "dispatchNote",
+        "contactPhone",
+        "location",
+        "requirePasscode",
+        "passcodeHash",
+        "updatedAt"
+      ]
+    },
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Admin-only storefront configuration containing editable plaintext dealer passcode.",
+      "type": "object",
+      "properties": {
+        "dealerPasscode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["dealerPasscode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted list of admin user IDs authorized to manage HIRA TRADING INC inventory and orders."
+    },
+    "/allowedBuyers/{phoneId}": {
+      "schema": { "$ref": "#/entities/AllowedBuyer" },
+      "description": "Admin-managed list of permitted customer mobile numbers with buyer details (PII isolated to admin)."
+    },
+    "/buyerAccess/{phoneHash}": {
+      "schema": { "$ref": "#/entities/BuyerAccessFlag" },
+      "description": "PII-free SHA-256 hash lookup records allowing real-time customer mobile permission verification."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Wholesale product categories visible to permitted buyers when active."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Wholesale product catalog with admin-managed stock quantities and selectable viewer order quantities."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/WholesaleOrder" },
+      "description": "Wholesale purchase orders containing buyer PII, strictly isolated to owner and admin."
+    },
+    "/orders/{orderId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/OrderLineItem" },
+      "description": "Subcollection of line items belonging to a wholesale order, gated by parent order."
+    },
+    "/settings/storefront": {
+      "schema": { "$ref": "#/entities/StorefrontSettings" },
+      "description": "Publicly readable catalog display settings."
+    },
+    "/settings/adminConfig": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "Admin-only configuration."
+    }
+  }
+}

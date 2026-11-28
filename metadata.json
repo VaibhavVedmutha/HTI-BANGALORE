@@ -1,0 +1,6 @@
+{
+  "name": "HTI Wholesale Distribution",
+  "description": "Wholesale knitwear and winter apparel distribution portal and inventory management dashboard for HTI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
