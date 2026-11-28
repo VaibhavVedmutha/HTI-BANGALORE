@@ -42,13 +42,20 @@ npm run dev
 
 The portal runs at `http://localhost:3000`.
 
-### Production Build & Start
+### Production Build & Start (Full-Stack Server)
 
 ```bash
 npm run lint
 npm run build
 npm start
 ```
+
+### Deploy on GitHub Pages (Fixes Blank Page)
+
+1. Push all repository files (including `.github/workflows/deploy-pages.yml`) to the `main` branch.
+2. Open your GitHub repository → **Settings → Pages**.
+3. Under **Build and deployment → Source**, choose **GitHub Actions** (do **not** choose "Deploy from a branch", which serves raw `.tsx` files and produces a blank page).
+4. Push a commit or run **Actions → Deploy to GitHub Pages → Run workflow**. GitHub automatically builds `dist/` with relative asset paths (`base: './'`) and publishes your live site.
 
 ## Repository Structure
 
