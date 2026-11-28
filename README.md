@@ -3,23 +3,35 @@
 **Location:** Bangalore  
 **Contact:** 948937166
 
-A B2B wholesale knitwear and winter apparel catalog with real-time Firebase inventory control, permitted customer mobile access, and an Admin Dashboard secured with Mobile OTP (`+91 8722263556`).
+A full-stack B2B wholesale knitwear and winter apparel portal featuring a buyer-facing **Viewer Panel** and a backend **Admin Dashboard** protected exclusively by **Mobile + PIN** authentication.
 
 ## Features
 
-- **Permitted Customer Mobile Gate**: Customers can enter the wholesale catalog only if their 10-digit mobile number is active in the Admin Panel's **Permitted Mobiles** list (with real-time access revocation).
-- **Admin OTP Authentication**: Admin access is secured via Firebase Phone OTP for `8722263556` (`+918722263556`) with Owner Google Sign-In fallback.
-- **Categories & Product Management**: Manage categories (Jackets, Cardigans, Sweaters, Hoodies & Fleece, Winter Accessories) and add/edit SKUs with custom garment photos.
-- **Real-Time Quantity & Viewer Controls**: Adjust available stock quantities inline and choose exact selectable order quantities per product in the Admin Panel; changes sync immediately to the Viewer Panel.
-- **Wholesale Order Sheet**: Buyers build multi-SKU bulk orders, copy formatted WhatsApp order summaries, or submit orders directly to the Admin Orders queue with 1-click stock deduction.
+- **Admin Mobile + PIN Login**: Admin Panel access is protected exclusively by the configured Admin Mobile (`8722263556`) and a 6-digit PIN verified server-side with salted `scrypt` hashing and signed session tokens.
+- **Permitted Customer Mobile Gate**: Customers can access the wholesale catalog only when their 10-digit mobile number is active in the Admin Panel's **Permitted Mobiles** list. Revoking a mobile in the Admin Panel immediately ends that customer's access.
+- **Categories & Product Management**: Manage categories (Jackets, Cardigans, Sweaters, Hoodies & Fleece, Winter Accessories) and add/edit SKUs with studio or uploaded garment photos.
+- **Live Quantity & Viewer Controls**: Adjust available warehouse stock inline and configure selectable order quantities per product in the Admin Panel; updates sync to the Viewer Panel.
+- **Wholesale Order Sheet**: Permitted customers build multi-SKU bulk orders, copy formatted WhatsApp summaries, or submit orders directly to the Admin Orders queue with 1-click stock deduction.
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22+
 - npm 10+
-- A Firebase project with **Firestore** and **Authentication (Phone + Google)** enabled
+
+### Environment Configuration
+
+Copy `.env.example` to `.env` and set your admin credentials before deploying:
+
+```bash
+cp .env.example .env
+```
+
+Key variables:
+- `ADMIN_MOBILE` — Authorized 10-digit admin mobile number (default: `8722263556`)
+- `ADMIN_PIN` — 6-digit Admin PIN (optional locally; if unset, the Admin Login tab provides a one-time First-Time Admin PIN Setup form)
+- `SESSION_SECRET` — Random secret string for signing session tokens
 
 ### Local Development
 
@@ -28,58 +40,39 @@ npm install
 npm run dev
 ```
 
-The app runs at `http://localhost:3000`.
+The portal runs at `http://localhost:3000`.
 
-### Production Build & Typecheck
+### Production Build & Start
 
 ```bash
 npm run lint
 npm run build
-```
-
-## Firebase Configuration
-
-1. Open your Firebase Console → **Authentication → Sign-in method** and enable **Phone** (and **Google** for owner fallback).
-2. Add your production domain under **Authentication → Settings → Authorized domains**.
-3. Deploy Firestore security rules:
-
-```bash
-npx firebase-tools deploy --only firestore:rules
-```
-
-4. (Optional) Deploy the frontend to Firebase Hosting:
-
-```bash
-npm run build
-npx firebase-tools deploy --only hosting
+npm start
 ```
 
 ## Repository Structure
 
 ```text
-├── .github/workflows/ci.yml      # GitHub Actions build & lint check
-├── firebase.json                 # Firebase Hosting & Firestore rules config
-├── firebase-applet-config.json   # Firebase client SDK config
-├── firebase-blueprint.json       # Firestore data model schema
-├── firestore.rules               # Hardened Firestore security rules
+├── .github/workflows/ci.yml      # GitHub Actions install, lint & build workflow
+├── .env.example                  # Environment variable template (no secrets)
+├── server.ts                     # Express backend API + Vite dev / static server
 ├── index.html                    # App HTML entry point
 ├── package.json                  # Dependencies and scripts
 ├── vite.config.ts                # Vite + Tailwind v4 build config
 └── src/
-    ├── App.tsx                   # Main app shell & real-time subscriptions
+    ├── App.tsx                   # Main app shell & in-memory session management
     ├── main.tsx                  # React entrypoint with ErrorBoundary
     ├── types.ts                  # Shared TypeScript interfaces
     ├── index.css                 # Tailwind v4 theme & typography
     ├── assets/images/            # Studio product imagery
     ├── lib/
-    │   ├── firebase.ts           # Firebase SDK, Phone OTP & error handlers
-    │   ├── catalogData.ts        # Defaults, phone normalization & helpers
-    │   └── firestoreService.ts   # Firestore CRUD & real-time listeners
+    │   ├── apiClient.ts          # Typed REST client for /api/* routes
+    │   └── catalogData.ts        # Formatting, image compression & phone helpers
     └── components/
-        ├── MobileAccessGate.tsx  # Customer mobile & Admin OTP login gate
-        ├── ViewerCatalog.tsx     # Wholesale buyer product catalog
+        ├── MobileAccessGate.tsx  # Customer mobile & Admin Mobile+PIN login gate
+        ├── ViewerCatalog.tsx     # Wholesale buyer product catalog & orders
         ├── OrderDrawer.tsx       # Slide-over wholesale order sheet
-        ├── AdminDashboard.tsx    # Admin inventory, qty, mobiles & orders
+        ├── AdminDashboard.tsx    # Admin inventory, qty, permitted mobiles & orders
         ├── ProductFormModal.tsx  # Add/edit SKU modal
         ├── ProductImage.tsx      # Resilient product image component
         └── ErrorBoundary.tsx     # Global React error boundary

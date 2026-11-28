@@ -9,11 +9,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
-import type { CartItem, StorefrontSettings } from '../types';
+import type { AuthSession, CartItem, StorefrontSettings } from '../types';
+import { submitOrderApi } from '../lib/apiClient';
 import { formatCurrency } from '../lib/catalogData';
-import { signInWithGoogle } from '../lib/firebase';
-import { submitWholesaleOrder } from '../lib/firestoreService';
 import { ProductImage } from './ProductImage';
 
 interface OrderDrawerProps {
@@ -21,12 +19,11 @@ interface OrderDrawerProps {
   onClose: () => void;
   items: CartItem[];
   settings: StorefrontSettings;
-  user: User | null;
-  customerMobile?: string;
-  isLiveCatalog: boolean;
+  session: AuthSession;
   onUpdateQty: (productId: string, nextQty: number) => void;
   onRemoveItem: (productId: string) => void;
   onClearCart: () => void;
+  onOrderSubmitted: () => void;
 }
 
 export function OrderDrawer({
@@ -34,16 +31,15 @@ export function OrderDrawer({
   onClose,
   items,
   settings,
-  user,
-  customerMobile,
-  isLiveCatalog,
+  session,
   onUpdateQty,
   onRemoveItem,
   onClearCart,
+  onOrderSubmitted,
 }: OrderDrawerProps) {
-  const [firmName, setFirmName] = useState('');
-  const [buyerName, setBuyerName] = useState(user?.displayName || '');
-  const [phone, setPhone] = useState(customerMobile || user?.phoneNumber || '');
+  const [firmName, setFirmName] = useState(session.firmName || '');
+  const [buyerName, setBuyerName] = useState(session.customerName || '');
+  const [phone, setPhone] = useState(session.mobile || '');
   const [city, setCity] = useState('');
   const [gstNumber, setGstNumber] = useState('');
   const [notes, setNotes] = useState('');
@@ -58,10 +54,10 @@ export function OrderDrawer({
   } | null>(null);
 
   useEffect(() => {
-    if (customerMobile && !phone) {
-      setPhone(customerMobile);
-    }
-  }, [customerMobile, phone]);
+    if (session.mobile && !phone) setPhone(session.mobile);
+    if (session.customerName && !buyerName) setBuyerName(session.customerName);
+    if (session.firmName && !firmName) setFirmName(session.firmName);
+  }, [session, phone, buyerName, firmName]);
 
   if (!open) return null;
 
@@ -117,34 +113,17 @@ export function OrderDrawer({
 
     setSubmitting(true);
     try {
-      let activeUser = user;
-      if (!activeUser) {
-        activeUser = await signInWithGoogle();
-      }
-      if (!activeUser) {
-        setError('Sign-in is required to submit an order directly to the portal.');
-        setSubmitting(false);
-        return;
-      }
-
-      if (!isLiveCatalog) {
-        setError(
-          'Catalog is in preview mode until the store admin initializes live inventory. Use Copy Summary to share via WhatsApp.'
-        );
-        setSubmitting(false);
-        return;
-      }
-
-      const result = await submitWholesaleOrder({
-        buyerUid: activeUser.uid,
-        buyerEmail: activeUser.email ?? '',
+      const result = await submitOrderApi(session.token, {
         firmName: firmName.trim(),
         buyerName: buyerName.trim(),
         phone: phone.trim(),
         city: city.trim(),
         gstNumber: gstNumber.trim(),
         notes: notes.trim(),
-        items,
+        items: items.map((item) => ({
+          productId: item.product.id,
+          quantity: item.quantity,
+        })),
       });
 
       setConfirmedOrder({
@@ -154,9 +133,11 @@ export function OrderDrawer({
         firmName: firmName.trim(),
       });
       onClearCart();
+      onOrderSubmitted();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Order submission failed.';
-      setError(msg.includes('popup-closed') ? 'Sign-in cancelled.' : 'Could not submit order. Please try again.');
+      setError(
+        err instanceof Error ? err.message : 'Could not submit order. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -392,7 +373,7 @@ export function OrderDrawer({
                       maxLength={140}
                       value={firmName}
                       onChange={(e) => setFirmName(e.target.value)}
-                      placeholder="e.g. Sharma Wool House"
+                      placeholder="e.g. Karnataka Garments"
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
                     />
                   </div>
@@ -423,7 +404,7 @@ export function OrderDrawer({
                       maxLength={30}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+91 98XXX XXXXX"
+                      placeholder="10-digit mobile"
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
                     />
                   </div>
@@ -437,7 +418,7 @@ export function OrderDrawer({
                       maxLength={100}
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
-                      placeholder="e.g. Jaipur, Delhi, Pune"
+                      placeholder="e.g. Bangalore, Mysore, Hubli"
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
                     />
                   </div>
@@ -453,7 +434,7 @@ export function OrderDrawer({
                       maxLength={30}
                       value={gstNumber}
                       onChange={(e) => setGstNumber(e.target.value)}
-                      placeholder="22AAAAA0000A1Z5"
+                      placeholder="29AAAAA0000A1Z5"
                       className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
                     />
                   </div>
@@ -484,11 +465,7 @@ export function OrderDrawer({
                     disabled={submitting}
                     className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F4C81] hover:bg-[#0B3B66] rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
                   >
-                    {submitting
-                      ? 'Submitting Order...'
-                      : user
-                        ? 'Submit Wholesale Order'
-                        : 'Sign in & Submit Order'}
+                    {submitting ? 'Submitting Order...' : 'Submit Wholesale Order'}
                   </button>
                   <button
                     type="button"

@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { Plus, Upload, X } from 'lucide-react';
-import type { Category, Product } from '../types';
+import type { Category, Product, ProductInput } from '../types';
 import {
   compressImageFileToDataUrl,
   sanitizeQtyOptions,
   STANDARD_QTY_CHOICES,
   STUDIO_IMAGE_PRESETS,
 } from '../lib/catalogData';
-import type { ProductInput } from '../lib/firestoreService';
 import { ProductImage } from './ProductImage';
 
 interface ProductFormModalProps {

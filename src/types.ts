@@ -1,6 +1,13 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type OrderStatus = 'pending' | 'confirmed' | 'packed' | 'dispatched' | 'cancelled';
+
+export interface AuthSession {
+  token: string;
+  role: 'admin' | 'customer';
+  mobile: string;
+  e164: string;
+  customerName?: string;
+  firmName?: string;
+}
 
 export interface AllowedBuyer {
   id: string;
@@ -12,8 +19,8 @@ export interface AllowedBuyer {
   city: string;
   notes: string;
   isActive: boolean;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Category {
@@ -23,8 +30,8 @@ export interface Category {
   description: string;
   sortOrder: number;
   isActive: boolean;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Product {
@@ -46,15 +53,47 @@ export interface Product {
   showStockQty: boolean;
   isVisible: boolean;
   imageUrl: string;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProductInput {
+  sku: string;
+  name: string;
+  categoryId: string;
+  categoryName: string;
+  description: string;
+  fabric: string;
+  sizeRange: string;
+  colors: string[];
+  wholesalePrice: number;
+  mrp: number;
+  packSize: number;
+  minOrderQty: number;
+  stockQty: number;
+  qtyOptions: number[];
+  showStockQty: boolean;
+  isVisible: boolean;
+  imageUrl: string;
+}
+
+export interface OrderLineItem {
+  id: string;
+  orderId: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  categoryName: string;
+  unitPrice: number;
+  packSize: number;
+  quantity: number;
+  lineTotal: number;
 }
 
 export interface WholesaleOrder {
   id: string;
   orderNumber: string;
-  buyerUid: string;
-  buyerEmail: string;
+  buyerPhoneDigits: string;
   firmName: string;
   buyerName: string;
   phone: string;
@@ -66,23 +105,9 @@ export interface WholesaleOrder {
   totalPieces: number;
   totalAmount: number;
   stockDeducted: boolean;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
-}
-
-export interface OrderLineItem {
-  id: string;
-  orderId: string;
-  buyerUid: string;
-  productId: string;
-  sku: string;
-  productName: string;
-  categoryName: string;
-  unitPrice: number;
-  packSize: number;
-  quantity: number;
-  lineTotal: number;
-  createdAt?: Timestamp | null;
+  items: OrderLineItem[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StorefrontSettings {
@@ -92,14 +117,7 @@ export interface StorefrontSettings {
   dispatchNote: string;
   contactPhone: string;
   location: string;
-  requirePasscode: boolean;
-  passcodeHash: string;
-  updatedAt?: Timestamp | null;
-}
-
-export interface AdminConfig {
-  dealerPasscode: string;
-  updatedAt?: Timestamp | null;
+  updatedAt?: string;
 }
 
 export interface CartItem {

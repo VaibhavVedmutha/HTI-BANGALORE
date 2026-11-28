@@ -8,18 +8,15 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import type {
+  AuthSession,
   CartItem,
   Category,
-  OrderLineItem,
   Product,
   StorefrontSettings,
   WholesaleOrder,
 } from '../types';
 import { formatCurrency } from '../lib/catalogData';
-import { fetchOrderItems } from '../lib/firestoreService';
-import { signInWithGoogle } from '../lib/firebase';
 import { ProductImage } from './ProductImage';
 
 interface ViewerCatalogProps {
@@ -29,7 +26,7 @@ interface ViewerCatalogProps {
   settings: StorefrontSettings;
   cart: CartItem[];
   buyerOrders: WholesaleOrder[];
-  user: User | null;
+  session: AuthSession;
   onAddToCart: (product: Product, quantity: number) => void;
   onOpenCart: () => void;
 }
@@ -44,7 +41,7 @@ export function ViewerCatalog({
   settings,
   cart,
   buyerOrders,
-  user,
+  session,
   onAddToCart,
   onOpenCart,
 }: ViewerCatalogProps) {
@@ -55,11 +52,7 @@ export function ViewerCatalog({
   const [selectedQtyByProduct, setSelectedQtyByProduct] = useState<Record<string, number>>({});
   const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
-
-  // Buyer order details expansion
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
-  const [orderItemsMap, setOrderItemsMap] = useState<Record<string, OrderLineItem[]>>({});
-  const [loadingItemsId, setLoadingItemsId] = useState<string | null>(null);
 
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = { all: products.length };
@@ -138,23 +131,6 @@ export function ViewerCatalog({
     };
   };
 
-  const toggleExpandOrder = async (order: WholesaleOrder) => {
-    if (expandedOrderId === order.id) {
-      setExpandedOrderId(null);
-      return;
-    }
-    setExpandedOrderId(order.id);
-    if (!orderItemsMap[order.id]) {
-      setLoadingItemsId(order.id);
-      try {
-        const items = await fetchOrderItems(order.id, order.buyerUid);
-        setOrderItemsMap((prev) => ({ ...prev, [order.id]: items }));
-      } finally {
-        setLoadingItemsId(null);
-      }
-    }
-  };
-
   if (activeSection === 'orders') {
     return (
       <main className="max-w-7xl mx-auto px-6 py-8">
@@ -165,34 +141,13 @@ export function ViewerCatalog({
               My Wholesale Orders
             </h1>
           </div>
-          {user && (
-            <p className="text-xs text-slate-500">
-              Signed in as{' '}
-              <span className="font-mono font-medium text-slate-800">
-                {user.phoneNumber || user.email}
-              </span>
-            </p>
-          )}
+          <p className="text-xs text-slate-500">
+            Mobile:{' '}
+            <span className="font-mono font-medium text-slate-800">{session.e164}</span>
+          </p>
         </div>
 
-        {!user ? (
-          <div className="mt-8 bg-white border border-slate-200 rounded-xl p-10 text-center max-w-lg mx-auto">
-            <Package className="w-9 h-9 text-slate-400 mx-auto mb-3" strokeWidth={1.5} />
-            <h2 className="text-lg font-semibold text-slate-900">
-              Sign in to view submitted portal orders
-            </h2>
-            <p className="text-sm text-slate-600 mt-1.5 mb-6">
-              Track confirmation status and itemized receipts for orders submitted to {settings.shopName}.
-            </p>
-            <button
-              type="button"
-              onClick={() => void signInWithGoogle()}
-              className="px-5 py-2.5 text-sm font-semibold text-white bg-[#0F4C81] hover:bg-[#0B3B66] rounded-lg transition-colors cursor-pointer"
-            >
-              Sign in with Google
-            </button>
-          </div>
-        ) : buyerOrders.length === 0 ? (
+        {buyerOrders.length === 0 ? (
           <div className="mt-8 bg-white border border-slate-200 rounded-xl p-10 text-center max-w-lg mx-auto">
             <ShoppingBag className="w-9 h-9 text-slate-300 mx-auto mb-3" strokeWidth={1.5} />
             <h2 className="text-base font-semibold text-slate-900">No orders submitted yet</h2>
@@ -204,7 +159,7 @@ export function ViewerCatalog({
           <div className="mt-6 space-y-4">
             {buyerOrders.map((order) => {
               const isOpen = expandedOrderId === order.id;
-              const items = orderItemsMap[order.id] || [];
+              const items = order.items || [];
               return (
                 <div
                   key={order.id}
@@ -212,7 +167,7 @@ export function ViewerCatalog({
                 >
                   <button
                     type="button"
-                    onClick={() => void toggleExpandOrder(order)}
+                    onClick={() => setExpandedOrderId(isOpen ? null : order.id)}
                     className="w-full px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-left hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     <div>
@@ -242,44 +197,40 @@ export function ViewerCatalog({
 
                   {isOpen && (
                     <div className="px-6 py-4 bg-slate-50 border-t border-slate-200">
-                      {loadingItemsId === order.id ? (
-                        <p className="text-xs text-slate-500">Loading line items...</p>
-                      ) : (
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-sm">
-                            <thead>
-                              <tr className="text-left text-xs text-slate-500 border-b border-slate-200">
-                                <th className="pb-2 font-medium">SKU</th>
-                                <th className="pb-2 font-medium">Product</th>
-                                <th className="pb-2 font-medium text-right">Qty</th>
-                                <th className="pb-2 font-medium text-right">Rate</th>
-                                <th className="pb-2 font-medium text-right">Total</th>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="text-left text-xs text-slate-500 border-b border-slate-200">
+                              <th className="pb-2 font-medium">SKU</th>
+                              <th className="pb-2 font-medium">Product</th>
+                              <th className="pb-2 font-medium text-right">Qty</th>
+                              <th className="pb-2 font-medium text-right">Rate</th>
+                              <th className="pb-2 font-medium text-right">Total</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {items.map((item) => (
+                              <tr key={item.id}>
+                                <td className="py-2 font-mono text-xs text-slate-600">
+                                  {item.sku}
+                                </td>
+                                <td className="py-2 text-slate-900 font-medium">
+                                  {item.productName}
+                                </td>
+                                <td className="py-2 text-right font-mono tabular-nums">
+                                  {item.quantity} pcs
+                                </td>
+                                <td className="py-2 text-right font-mono tabular-nums">
+                                  {formatCurrency(item.unitPrice, settings.currencySymbol)}
+                                </td>
+                                <td className="py-2 text-right font-mono font-semibold tabular-nums">
+                                  {formatCurrency(item.lineTotal, settings.currencySymbol)}
+                                </td>
                               </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-200">
-                              {items.map((item) => (
-                                <tr key={item.id}>
-                                  <td className="py-2 font-mono text-xs text-slate-600">
-                                    {item.sku}
-                                  </td>
-                                  <td className="py-2 text-slate-900 font-medium">
-                                    {item.productName}
-                                  </td>
-                                  <td className="py-2 text-right font-mono tabular-nums">
-                                    {item.quantity} pcs
-                                  </td>
-                                  <td className="py-2 text-right font-mono tabular-nums">
-                                    {formatCurrency(item.unitPrice, settings.currencySymbol)}
-                                  </td>
-                                  <td className="py-2 text-right font-mono font-semibold tabular-nums">
-                                    {formatCurrency(item.lineTotal, settings.currencySymbol)}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      )}
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -498,7 +449,11 @@ export function ViewerCatalog({
                         <div className="flex items-center justify-between text-xs text-slate-500 mb-1.5">
                           <span>Select Order Qty</span>
                           <span className="font-mono text-slate-700 tabular-nums">
-                            Lot: {formatCurrency(selectedQty * product.wholesalePrice, settings.currencySymbol)}
+                            Lot:{' '}
+                            {formatCurrency(
+                              selectedQty * product.wholesalePrice,
+                              settings.currencySymbol
+                            )}
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">

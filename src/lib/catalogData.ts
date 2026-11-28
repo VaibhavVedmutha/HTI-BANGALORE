@@ -26,22 +26,7 @@ export const STUDIO_IMAGE_PRESETS = [
   },
 ];
 
-export const DEFAULT_DEALER_PASSCODE = 'hti';
-
 export const STANDARD_QTY_CHOICES = [6, 12, 18, 24, 36, 48, 60, 72, 96, 120];
-
-export async function sha256Hex(input: string): Promise<string> {
-  const normalized = input.trim().toLowerCase();
-  const encoded = new TextEncoder().encode(normalized);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', encoded);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-// Precomputed SHA-256 hex for "hti"
-export const DEFAULT_PASSCODE_HASH =
-  '25407b2a9d35b8a77f62c7be2535a5a3c4bc548ea57d6e60878514357858585b';
 
 export function normalizePhoneInput(raw: string): {
   digits: string;
@@ -76,8 +61,6 @@ export const DEFAULT_STOREFRONT_SETTINGS: StorefrontSettings = {
   dispatchNote: '',
   contactPhone: '948937166',
   location: 'Bangalore',
-  requirePasscode: false,
-  passcodeHash: DEFAULT_PASSCODE_HASH,
 };
 
 export const STARTER_CATEGORIES: Omit<Category, 'createdAt' | 'updatedAt'>[] = [

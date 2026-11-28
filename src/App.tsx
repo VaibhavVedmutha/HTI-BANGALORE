@@ -3,13 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ShoppingBag } from 'lucide-react';
 import type {
-  AdminConfig,
   AllowedBuyer,
+  AuthSession,
   CartItem,
   Category,
   Product,
@@ -17,222 +15,121 @@ import type {
   WholesaleOrder,
 } from './types';
 import {
-  DEFAULT_STOREFRONT_SETTINGS,
-  STARTER_CATEGORIES,
-  STARTER_PRODUCTS,
-} from './lib/catalogData';
-import { auth, db, isOwnerAdminUser, signOutUser } from './lib/firebase';
-import {
-  subscribeAdminConfig,
-  subscribeAllCategories,
-  subscribeAllOrders,
-  subscribeAllProducts,
-  subscribeAllowedBuyers,
-  subscribeBuyerAccessStatus,
-  subscribeBuyerOrders,
-  subscribePublicCategories,
-  subscribePublicProducts,
-  subscribeStorefrontSettings,
-} from './lib/firestoreService';
+  ApiError,
+  fetchAdminState,
+  fetchCatalog,
+  fetchPublicInfo,
+} from './lib/apiClient';
+import { DEFAULT_STOREFRONT_SETTINGS } from './lib/catalogData';
 import { AdminDashboard } from './components/AdminDashboard';
-import {
-  MobileAccessGate,
-  type PermittedCustomerSession,
-} from './components/MobileAccessGate';
+import { MobileAccessGate } from './components/MobileAccessGate';
 import { OrderDrawer } from './components/OrderDrawer';
 import { ViewerCatalog } from './components/ViewerCatalog';
 
 type AppView = 'catalog' | 'orders' | 'admin';
 
-const CUSTOMER_SESSION_KEY = 'hti_permitted_customer_session';
-
-function loadStoredCustomerSession(): PermittedCustomerSession | null {
-  try {
-    const raw = sessionStorage.getItem(CUSTOMER_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PermittedCustomerSession;
-    if (parsed && parsed.phoneHash && parsed.local10) {
-      return parsed;
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
-}
-
 export default function App() {
   const [view, setView] = useState<AppView>('catalog');
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
+  // Session token is kept strictly in memory (never localStorage/sessionStorage)
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [sessionNotice, setSessionNotice] = useState('');
 
-  // Permitted Customer Mobile session (verified live against Admin's permitted list)
-  const [customerSession, setCustomerSession] = useState<PermittedCustomerSession | null>(
-    loadStoredCustomerSession
-  );
+  // Public bootstrap info
+  const [bootstrapped, setBootstrapped] = useState(false);
+  const [pinConfigured, setPinConfigured] = useState(true);
+  const [settings, setSettings] = useState<StorefrontSettings>(DEFAULT_STOREFRONT_SETTINGS);
 
-  // Live Firestore state
-  const [publicCategories, setPublicCategories] = useState<Category[]>([]);
-  const [publicProducts, setPublicProducts] = useState<Product[]>([]);
+  // Live portal state from server.ts
+  const [viewerCategories, setViewerCategories] = useState<Category[]>([]);
+  const [viewerProducts, setViewerProducts] = useState<Product[]>([]);
   const [adminCategories, setAdminCategories] = useState<Category[]>([]);
   const [adminProducts, setAdminProducts] = useState<Product[]>([]);
   const [allowedBuyers, setAllowedBuyers] = useState<AllowedBuyer[]>([]);
   const [allOrders, setAllOrders] = useState<WholesaleOrder[]>([]);
   const [buyerOrders, setBuyerOrders] = useState<WholesaleOrder[]>([]);
-  const [liveSettings, setLiveSettings] = useState<StorefrontSettings | null>(null);
-  const [adminConfig, setAdminConfig] = useState<AdminConfig | null>(null);
-  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [adminMobile, setAdminMobile] = useState('8722263556');
 
   // Wholesale Order Sheet Cart
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
 
-  // Track Firebase Auth + Admin check (Owner Email OR Admin Mobile OTP +918722263556)
+  // Bootstrap shop info + whether Admin PIN is configured
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (!nextUser) {
-        setIsAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-      if (isOwnerAdminUser(nextUser)) {
-        setIsAdmin(true);
-        setAuthReady(true);
-        return;
-      }
-      const verified = Boolean(nextUser.emailVerified || nextUser.phoneNumber);
-      if (!verified) {
-        setIsAdmin(false);
-        setAuthReady(true);
-        return;
-      }
-      try {
-        const adminDoc = await getDoc(doc(db, 'admins', nextUser.uid));
-        setIsAdmin(adminDoc.exists());
-      } catch {
-        setIsAdmin(false);
-      } finally {
-        setAuthReady(true);
-      }
-    });
-    return () => unsub();
-  }, []);
-
-  // Real-time revocation watch for active customer mobile session
-  useEffect(() => {
-    if (!customerSession) return;
-    const unsub = subscribeBuyerAccessStatus(customerSession.phoneHash, (isActive) => {
-      if (!isActive) {
-        setCustomerSession(null);
-        try {
-          sessionStorage.removeItem(CUSTOMER_SESSION_KEY);
-        } catch {
-          // Ignore storage error
-        }
-      }
-    });
-    return () => unsub();
-  }, [customerSession]);
-
-  // Subscribe to Public Catalog (Viewer Panel)
-  useEffect(() => {
-    const unsubSettings = subscribeStorefrontSettings((s) => setLiveSettings(s));
-    const unsubCats = subscribePublicCategories((cats) => {
-      setPublicCategories(cats);
-      setCatalogLoaded(true);
-    });
-    const unsubProds = subscribePublicProducts((prods) => {
-      setPublicProducts(prods);
-      setCatalogLoaded(true);
-    });
-
+    let active = true;
+    fetchPublicInfo()
+      .then((info) => {
+        if (!active) return;
+        setSettings(info.settings);
+        setPinConfigured(info.pinConfigured);
+      })
+      .catch(() => {
+        // Fallback to defaults if server is temporarily restarting
+      })
+      .finally(() => {
+        if (active) setBootstrapped(true);
+      });
     return () => {
-      unsubSettings();
-      unsubCats();
-      unsubProds();
+      active = false;
     };
   }, []);
 
-  // Subscribe to Admin Collections when authenticated as Admin
-  useEffect(() => {
-    if (!authReady || !user || !isAdmin) {
-      setAdminCategories([]);
-      setAdminProducts([]);
-      setAllowedBuyers([]);
-      setAllOrders([]);
-      setAdminConfig(null);
-      return;
+  // Load authorized portal state based on session role
+  const refreshPortalData = useCallback(async () => {
+    if (!session) return;
+    try {
+      if (session.role === 'admin') {
+        const [adminState, catalogState] = await Promise.all([
+          fetchAdminState(session.token),
+          fetchCatalog(session.token),
+        ]);
+        setSettings(adminState.settings);
+        setAdminCategories(adminState.categories);
+        setAdminProducts(adminState.products);
+        setAllowedBuyers(adminState.allowedBuyers);
+        setAllOrders(adminState.orders);
+        setAdminMobile(adminState.adminMobile);
+        setViewerCategories(catalogState.categories);
+        setViewerProducts(catalogState.products);
+        setBuyerOrders(catalogState.myOrders);
+      } else {
+        const catalogState = await fetchCatalog(session.token);
+        setSettings(catalogState.settings);
+        setViewerCategories(catalogState.categories);
+        setViewerProducts(catalogState.products);
+        setBuyerOrders(catalogState.myOrders);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setSession(null);
+        setCart([]);
+        setCartOpen(false);
+        setView('catalog');
+        setSessionNotice(
+          err.message || 'Your session has ended. Please sign in again.'
+        );
+      }
     }
+  }, [session]);
 
-    const unsubCats = subscribeAllCategories(setAdminCategories);
-    const unsubProds = subscribeAllProducts(setAdminProducts);
-    const unsubBuyers = subscribeAllowedBuyers(setAllowedBuyers);
-    const unsubOrders = subscribeAllOrders(setAllOrders);
-    const unsubConfig = subscribeAdminConfig(setAdminConfig);
+  // Fetch on login and keep viewer synced with admin stock/revocation updates
+  useEffect(() => {
+    if (!session) return;
+    void refreshPortalData();
+
+    const interval = window.setInterval(() => {
+      void refreshPortalData();
+    }, 10000);
+
+    const handleFocus = () => {
+      void refreshPortalData();
+    };
+    window.addEventListener('focus', handleFocus);
 
     return () => {
-      unsubCats();
-      unsubProds();
-      unsubBuyers();
-      unsubOrders();
-      unsubConfig();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
     };
-  }, [authReady, user, isAdmin]);
-
-  // Subscribe to Buyer's own submitted orders
-  useEffect(() => {
-    if (!authReady || !user || !(user.emailVerified || user.phoneNumber)) {
-      setBuyerOrders([]);
-      return;
-    }
-    const unsub = subscribeBuyerOrders(user.uid, setBuyerOrders);
-    return () => unsub();
-  }, [authReady, user]);
-
-  // Merge live settings while overriding old default brand if not yet customized
-  const settings = useMemo<StorefrontSettings>(() => {
-    if (!liveSettings) return DEFAULT_STOREFRONT_SETTINGS;
-    const isOldTemplate =
-      liveSettings.shopName === 'HTI Wholesale' &&
-      liveSettings.location === 'Ludhiana Knitwear Trade Hub, Punjab';
-    if (isOldTemplate) {
-      return {
-        ...liveSettings,
-        shopName: DEFAULT_STOREFRONT_SETTINGS.shopName,
-        location: DEFAULT_STOREFRONT_SETTINGS.location,
-        contactPhone: DEFAULT_STOREFRONT_SETTINGS.contactPhone,
-        dispatchNote: '',
-      };
-    }
-    return liveSettings;
-  }, [liveSettings]);
-
-  const isLiveCatalog =
-    publicCategories.length > 0 ||
-    publicProducts.length > 0 ||
-    adminCategories.length > 0 ||
-    adminProducts.length > 0;
-
-  const viewerCategories = useMemo<Category[]>(
-    () => (isLiveCatalog ? publicCategories : STARTER_CATEGORIES),
-    [isLiveCatalog, publicCategories]
-  );
-
-  const viewerProducts = useMemo<Product[]>(
-    () => (isLiveCatalog ? publicProducts : STARTER_PRODUCTS),
-    [isLiveCatalog, publicProducts]
-  );
-
-  const dashboardCategories = useMemo<Category[]>(
-    () => (isLiveCatalog ? adminCategories : STARTER_CATEGORIES),
-    [isLiveCatalog, adminCategories]
-  );
-
-  const dashboardProducts = useMemo<Product[]>(
-    () => (isLiveCatalog ? adminProducts : STARTER_PRODUCTS),
-    [isLiveCatalog, adminProducts]
-  );
+  }, [session, refreshPortalData]);
 
   const syncedCart = useMemo<CartItem[]>(() => {
     const map = new Map(viewerProducts.map((p) => [p.id, p]));
@@ -280,32 +177,28 @@ export default function App() {
     setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
-  const handleCustomerGranted = (session: PermittedCustomerSession) => {
-    setCustomerSession(session);
-    try {
-      sessionStorage.setItem(CUSTOMER_SESSION_KEY, JSON.stringify(session));
-    } catch {
-      // Ignore storage failures
-    }
+  const handleAuthenticated = (nextSession: AuthSession) => {
+    setSessionNotice('');
+    setSession(nextSession);
+    setView(nextSession.role === 'admin' ? 'admin' : 'catalog');
+  };
+
+  const handleLogout = () => {
+    setSession(null);
+    setSessionNotice('');
+    setCart([]);
+    setCartOpen(false);
+    setViewerCategories([]);
+    setViewerProducts([]);
+    setAdminCategories([]);
+    setAdminProducts([]);
+    setAllowedBuyers([]);
+    setAllOrders([]);
+    setBuyerOrders([]);
     setView('catalog');
   };
 
-  const handleExitSession = async () => {
-    setCustomerSession(null);
-    try {
-      sessionStorage.removeItem(CUSTOMER_SESSION_KEY);
-    } catch {
-      // Ignore storage error
-    }
-    if (user) {
-      await signOutUser();
-    }
-    setView('catalog');
-  };
-
-  const hasCatalogAccess = isAdmin || customerSession !== null;
-
-  if (!authReady && !catalogLoaded) {
+  if (!bootstrapped) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="w-full max-w-md h-64 bg-white border border-slate-200 rounded-xl animate-pulse" />
@@ -313,17 +206,20 @@ export default function App() {
     );
   }
 
-  // Gate entire storefront unless Admin (OTP/Owner) OR Permitted Customer Mobile
-  if (!hasCatalogAccess) {
+  if (!session) {
     return (
       <MobileAccessGate
         settings={settings}
-        initialTab={view === 'admin' ? 'admin' : 'customer'}
-        onCustomerGranted={handleCustomerGranted}
-        onAdminAuthenticated={() => setView('admin')}
+        pinConfigured={pinConfigured}
+        notice={sessionNotice}
+        initialTab="customer"
+        onAuthenticated={handleAuthenticated}
+        onPinConfigured={() => setPinConfigured(true)}
       />
     );
   }
+
+  const isAdmin = session.role === 'admin';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
@@ -381,7 +277,7 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => void handleExitSession()}
+              onClick={handleLogout}
               className="py-1 border-b-2 border-transparent hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Logout
@@ -406,19 +302,18 @@ export default function App() {
 
       {/* Main Content Area (Footer removed as requested) */}
       <div className="flex-1">
-        {view === 'admin' ? (
+        {view === 'admin' && isAdmin ? (
           <AdminDashboard
-            user={user}
-            isAdmin={isAdmin}
-            categories={dashboardCategories}
-            products={dashboardProducts}
+            session={session}
+            adminMobile={adminMobile}
+            categories={adminCategories}
+            products={adminProducts}
             orders={allOrders}
             allowedBuyers={allowedBuyers}
             settings={settings}
-            adminConfig={adminConfig}
-            isLiveCatalog={isLiveCatalog}
+            onRefresh={refreshPortalData}
             onExitAdmin={() => setView('catalog')}
-            onCustomerGranted={handleCustomerGranted}
+            onLogout={handleLogout}
           />
         ) : (
           <ViewerCatalog
@@ -428,7 +323,7 @@ export default function App() {
             settings={settings}
             cart={syncedCart}
             buyerOrders={buyerOrders}
-            user={user}
+            session={session}
             onAddToCart={handleAddToCart}
             onOpenCart={() => setCartOpen(true)}
           />
@@ -441,12 +336,11 @@ export default function App() {
         onClose={() => setCartOpen(false)}
         items={syncedCart}
         settings={settings}
-        user={user}
-        customerMobile={customerSession?.local10}
-        isLiveCatalog={isLiveCatalog}
+        session={session}
         onUpdateQty={handleUpdateCartQty}
         onRemoveItem={handleRemoveCartItem}
         onClearCart={() => setCart([])}
+        onOrderSubmitted={() => void refreshPortalData()}
       />
     </div>
   );

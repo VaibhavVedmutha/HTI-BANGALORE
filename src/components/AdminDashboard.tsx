@@ -3,7 +3,6 @@ import {
   Boxes,
   Check,
   ClipboardList,
-  Database,
   Edit3,
   Eye,
   EyeOff,
@@ -21,76 +20,63 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import type {
-  AdminConfig,
   AllowedBuyer,
+  AuthSession,
   Category,
-  OrderLineItem,
   OrderStatus,
   Product,
+  ProductInput,
   StorefrontSettings,
   WholesaleOrder,
 } from '../types';
 import {
-  DEFAULT_DEALER_PASSCODE,
-  formatCurrency,
-  STANDARD_QTY_CHOICES,
-} from '../lib/catalogData';
-import {
-  addAllowedBuyer,
-  createCategory,
-  createProduct,
-  deleteAllowedBuyer,
-  deleteCategory,
-  deleteProduct,
-  fetchOrderItems,
-  quickUpdateProductQty,
-  saveStorefrontAndAdminConfig,
-  seedInitialCatalog,
-  toggleAllowedBuyerActive,
-  updateCategory,
-  updateOrderStatus,
-  updateProduct,
-  type ProductInput,
-} from '../lib/firestoreService';
-import { ADMIN_MOBILE_LOCAL, signOutUser } from '../lib/firebase';
-import { MobileAccessGate, type PermittedCustomerSession } from './MobileAccessGate';
+  addAllowedBuyerApi,
+  createCategoryApi,
+  createProductApi,
+  deleteAllowedBuyerApi,
+  deleteCategoryApi,
+  deleteProductApi,
+  toggleAllowedBuyerApi,
+  updateCategoryApi,
+  updateOrderApi,
+  updateProductApi,
+  updateSettingsApi,
+} from '../lib/apiClient';
+import { formatCurrency, STANDARD_QTY_CHOICES } from '../lib/catalogData';
 import { ProductFormModal } from './ProductFormModal';
 import { ProductImage } from './ProductImage';
 
 interface AdminDashboardProps {
-  user: User | null;
-  isAdmin: boolean;
+  session: AuthSession;
+  adminMobile: string;
   categories: Category[];
   products: Product[];
   orders: WholesaleOrder[];
   allowedBuyers: AllowedBuyer[];
   settings: StorefrontSettings;
-  adminConfig: AdminConfig | null;
-  isLiveCatalog: boolean;
+  onRefresh: () => Promise<void>;
   onExitAdmin: () => void;
-  onCustomerGranted: (session: PermittedCustomerSession) => void;
+  onLogout: () => void;
 }
 
 type AdminTab = 'overview' | 'inventory' | 'categories' | 'customers' | 'orders' | 'settings';
 
 export function AdminDashboard({
-  user,
-  isAdmin,
+  session,
+  adminMobile,
   categories,
   products,
   orders,
   allowedBuyers,
   settings,
-  adminConfig,
-  isLiveCatalog,
+  onRefresh,
   onExitAdmin,
-  onCustomerGranted,
+  onLogout,
 }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('inventory');
-  const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState('');
+  const [actionError, setActionError] = useState('');
 
   // Inventory tab state
   const [searchQuery, setSearchQuery] = useState('');
@@ -120,7 +106,6 @@ export function AdminDashboard({
   // Orders tab state
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
-  const [orderItemsMap, setOrderItemsMap] = useState<Record<string, OrderLineItem[]>>({});
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
 
   // Settings tab state
@@ -142,10 +127,15 @@ export function AdminDashboard({
   }, [settings]);
 
   const showToast = (msg: string) => {
+    setActionError('');
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? '' : prev));
     }, 2800);
+  };
+
+  const showError = (err: unknown, fallback: string) => {
+    setActionError(err instanceof Error ? err.message : fallback);
   };
 
   // KPI metrics
@@ -193,39 +183,14 @@ export function AdminDashboard({
     return orders.filter((o) => o.status === orderStatusFilter);
   }, [orders, orderStatusFilter]);
 
-  // Admin OTP Auth Gate if not signed in as Admin
-  if (!user || !isAdmin) {
-    return (
-      <MobileAccessGate
-        settings={settings}
-        initialTab="admin"
-        onCustomerGranted={(session) => {
-          onCustomerGranted(session);
-          onExitAdmin();
-        }}
-        onAdminAuthenticated={() => {
-          // Auth listener in App.tsx automatically promotes to admin
-        }}
-      />
-    );
-  }
-
-  const handleSeedCatalog = async () => {
-    setSeeding(true);
-    try {
-      await seedInitialCatalog();
-      showToast('HIRA TRADING INC starter categories and products initialized.');
-    } finally {
-      setSeeding(false);
-    }
-  };
-
   const handleSaveProduct = async (input: ProductInput, existingId?: string) => {
     if (existingId) {
-      await updateProduct(existingId, input);
+      await updateProductApi(session.token, existingId, input);
+      await onRefresh();
       showToast(`Updated ${input.sku} and synced to Viewer Panel.`);
     } else {
-      await createProduct(input);
+      await createProductApi(session.token, input);
+      await onRefresh();
       showToast(`Added ${input.sku} to live wholesale catalog.`);
     }
   };
@@ -234,13 +199,16 @@ export function AdminDashboard({
     const safeQty = Math.max(0, Math.min(1000000, Math.floor(nextQty)));
     setBusyProductId(product.id);
     try {
-      await quickUpdateProductQty(product.id, { stockQty: safeQty });
+      await updateProductApi(session.token, product.id, { stockQty: safeQty });
       setInlineStockDrafts((prev) => {
         const copy = { ...prev };
         delete copy[product.id];
         return copy;
       });
+      await onRefresh();
       showToast(`${product.sku} stock updated to ${safeQty} pcs in Viewer Panel.`);
+    } catch (err) {
+      showError(err, 'Could not update stock quantity.');
     } finally {
       setBusyProductId(null);
     }
@@ -257,11 +225,14 @@ export function AdminDashboard({
 
     setBusyProductId(product.id);
     try {
-      await quickUpdateProductQty(product.id, {
+      await updateProductApi(session.token, product.id, {
         qtyOptions: nextOptions,
         packSize: product.packSize,
       });
+      await onRefresh();
       showToast(`Updated selectable viewer quantities for ${product.sku}.`);
+    } catch (err) {
+      showError(err, 'Could not update selectable quantities.');
     } finally {
       setBusyProductId(null);
     }
@@ -272,16 +243,19 @@ export function AdminDashboard({
     if (!catName.trim()) return;
     setSavingCat(true);
     try {
-      await createCategory({
+      await createCategoryApi(session.token, {
         name: catName.trim(),
         description: catDesc.trim(),
         sortOrder: Number(catOrder) || categories.length + 1,
         isActive: true,
       });
+      await onRefresh();
+      showToast(`Category "${catName.trim()}" added.`);
       setCatName('');
       setCatDesc('');
       setCatOrder(String(categories.length + 2));
-      showToast(`Category "${catName.trim()}" added.`);
+    } catch (err) {
+      showError(err, 'Could not create category.');
     } finally {
       setSavingCat(false);
     }
@@ -296,13 +270,14 @@ export function AdminDashboard({
     }
     setSavingBuyer(true);
     try {
-      await addAllowedBuyer({
+      await addAllowedBuyerApi(session.token, {
         phone: buyerPhone,
         customerName: buyerName,
         firmName: buyerFirm,
         city: buyerCity,
         notes: buyerNotes,
       });
+      await onRefresh();
       showToast(`Permitted mobile ${buyerPhone.trim()} for catalog access.`);
       setBuyerPhone('');
       setBuyerName('');
@@ -316,18 +291,6 @@ export function AdminDashboard({
     }
   };
 
-  const handleExpandOrder = async (order: WholesaleOrder) => {
-    if (expandedOrderId === order.id) {
-      setExpandedOrderId(null);
-      return;
-    }
-    setExpandedOrderId(order.id);
-    if (!orderItemsMap[order.id]) {
-      const items = await fetchOrderItems(order.id);
-      setOrderItemsMap((prev) => ({ ...prev, [order.id]: items }));
-    }
-  };
-
   const handleUpdateOrder = async (
     order: WholesaleOrder,
     nextStatus: OrderStatus,
@@ -335,20 +298,18 @@ export function AdminDashboard({
   ) => {
     setUpdatingOrderId(order.id);
     try {
-      let items = orderItemsMap[order.id];
-      if (deductStock && !items) {
-        items = await fetchOrderItems(order.id);
-        setOrderItemsMap((prev) => ({ ...prev, [order.id]: items }));
-      }
-      await updateOrderStatus(order.id, nextStatus, {
-        deductItems: deductStock ? items : undefined,
-        currentProducts: deductStock ? products : undefined,
+      await updateOrderApi(session.token, order.id, {
+        status: nextStatus,
+        deductStock,
       });
+      await onRefresh();
       showToast(
         deductStock
           ? `Order ${order.orderNumber} marked ${nextStatus} & stock deducted.`
           : `Order ${order.orderNumber} updated to ${nextStatus}.`
       );
+    } catch (err) {
+      showError(err, 'Could not update order status.');
     } finally {
       setUpdatingOrderId(null);
     }
@@ -358,17 +319,18 @@ export function AdminDashboard({
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await saveStorefrontAndAdminConfig({
+      await updateSettingsApi(session.token, {
         shopName,
         tagline,
         currencySymbol,
         dispatchNote,
         contactPhone,
         location,
-        requirePasscode: false,
-        dealerPasscode: adminConfig?.dealerPasscode ?? DEFAULT_DEALER_PASSCODE,
       });
+      await onRefresh();
       showToast('Shop details saved.');
+    } catch (err) {
+      showError(err, 'Could not save shop settings.');
     } finally {
       setSavingSettings(false);
     }
@@ -437,12 +399,8 @@ export function AdminDashboard({
 
         <div className="hidden lg:block p-4 border-t border-slate-200 space-y-3">
           <div className="px-2">
-            <p className="text-xs font-medium text-slate-900 truncate">
-              {user.displayName || 'Admin'}
-            </p>
-            <p className="text-xs font-mono text-slate-500 truncate">
-              {user.phoneNumber || user.email}
-            </p>
+            <p className="text-xs font-medium text-slate-900 truncate">Admin Session</p>
+            <p className="text-xs font-mono text-slate-500 truncate">{session.e164}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -454,7 +412,7 @@ export function AdminDashboard({
             </button>
             <button
               type="button"
-              onClick={() => void signOutUser()}
+              onClick={onLogout}
               className="p-2 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
               title="Sign out"
               aria-label="Sign out"
@@ -483,7 +441,7 @@ export function AdminDashboard({
           </div>
 
           <div className="flex items-center gap-2.5">
-            {tab === 'inventory' && isLiveCatalog && (
+            {tab === 'inventory' && (
               <button
                 type="button"
                 onClick={() => {
@@ -506,27 +464,9 @@ export function AdminDashboard({
           </div>
         )}
 
-        {!isLiveCatalog && (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <Database className="w-5 h-5 text-[#0F4C81] shrink-0 mt-0.5" />
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Initialize Live Catalog Database
-                </h2>
-                <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-                  Seed starter categories (Jackets, Cardigans, Sweaters, Hoodies, Accessories) and sample SKUs into Firestore to manage live inventory.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={handleSeedCatalog}
-              className="px-4 py-2.5 text-sm font-semibold text-white bg-[#0F4C81] hover:bg-[#0B3B66] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
-            >
-              {seeding ? 'Initializing...' : 'Initialize Catalog'}
-            </button>
+        {actionError && (
+          <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-2.5 rounded-lg text-sm">
+            {actionError}
           </div>
         )}
 
@@ -614,7 +554,7 @@ export function AdminDashboard({
                           <td className="px-5 py-3 text-right">
                             <button
                               type="button"
-                              disabled={!isLiveCatalog || busyProductId === p.id}
+                              disabled={busyProductId === p.id}
                               onClick={() => void handleQuickStockCommit(p, p.stockQty + 60)}
                               className="px-3 py-1.5 text-xs font-semibold text-[#0F4C81] bg-slate-100 hover:bg-slate-200 rounded-md disabled:opacity-50 cursor-pointer"
                             >
@@ -732,7 +672,7 @@ export function AdminDashboard({
                                 <div className="flex items-center gap-1">
                                   <button
                                     type="button"
-                                    disabled={!isLiveCatalog || isBusy}
+                                    disabled={isBusy}
                                     onClick={() =>
                                       void handleQuickStockCommit(
                                         product,
@@ -750,7 +690,7 @@ export function AdminDashboard({
                                     type="number"
                                     min={0}
                                     max={1000000}
-                                    disabled={!isLiveCatalog || isBusy}
+                                    disabled={isBusy}
                                     value={draftVal}
                                     onChange={(e) =>
                                       setInlineStockDrafts((prev) => ({
@@ -764,7 +704,7 @@ export function AdminDashboard({
 
                                   <button
                                     type="button"
-                                    disabled={!isLiveCatalog || isBusy}
+                                    disabled={isBusy}
                                     onClick={() =>
                                       void handleQuickStockCommit(
                                         product,
@@ -800,7 +740,7 @@ export function AdminDashboard({
                                     <button
                                       key={preset}
                                       type="button"
-                                      disabled={!isLiveCatalog || isBusy}
+                                      disabled={isBusy}
                                       onClick={() =>
                                         void handleQuickStockCommit(product, preset)
                                       }
@@ -825,26 +765,26 @@ export function AdminDashboard({
                                 <div className="flex items-center gap-3">
                                   <button
                                     type="button"
-                                    disabled={!isLiveCatalog}
                                     onClick={() =>
                                       setEditingQtyOptionsFor(
                                         isQtyEditorOpen ? null : product.id
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#0F4C81] hover:underline disabled:opacity-40 cursor-pointer"
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#0F4C81] hover:underline cursor-pointer"
                                   >
                                     <SlidersHorizontal className="w-3 h-3" />
                                     {isQtyEditorOpen ? 'Done' : 'Select Qty Options'}
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={!isLiveCatalog || isBusy}
+                                    disabled={isBusy}
                                     onClick={async () => {
                                       setBusyProductId(product.id);
                                       try {
-                                        await quickUpdateProductQty(product.id, {
+                                        await updateProductApi(session.token, product.id, {
                                           showStockQty: !product.showStockQty,
                                         });
+                                        await onRefresh();
                                         showToast(
                                           `${product.sku}: ${
                                             !product.showStockQty
@@ -852,6 +792,8 @@ export function AdminDashboard({
                                               : 'Showing stock tier only'
                                           } in Viewer Panel.`
                                         );
+                                      } catch (err) {
+                                        showError(err, 'Could not update display rule.');
                                       } finally {
                                         setBusyProductId(null);
                                       }
@@ -867,13 +809,14 @@ export function AdminDashboard({
                             <td className="px-4 py-3.5 text-center">
                               <button
                                 type="button"
-                                disabled={!isLiveCatalog || isBusy}
+                                disabled={isBusy}
                                 onClick={async () => {
                                   setBusyProductId(product.id);
                                   try {
-                                    await quickUpdateProductQty(product.id, {
+                                    await updateProductApi(session.token, product.id, {
                                       isVisible: !product.isVisible,
                                     });
+                                    await onRefresh();
                                     showToast(
                                       `${product.sku} ${
                                         !product.isVisible
@@ -881,6 +824,8 @@ export function AdminDashboard({
                                           : 'hidden from'
                                       } Viewer Panel.`
                                     );
+                                  } catch (err) {
+                                    showError(err, 'Could not update visibility.');
                                   } finally {
                                     setBusyProductId(null);
                                   }
@@ -909,24 +854,26 @@ export function AdminDashboard({
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
-                                  disabled={!isLiveCatalog}
                                   onClick={() => {
                                     setEditingProduct(product);
                                     setProductModalOpen(true);
                                   }}
-                                  className="p-2 text-slate-600 hover:text-[#0F4C81] hover:bg-slate-100 rounded-md disabled:opacity-40 cursor-pointer"
+                                  className="p-2 text-slate-600 hover:text-[#0F4C81] hover:bg-slate-100 rounded-md cursor-pointer"
                                   aria-label={`Edit ${product.name}`}
                                 >
                                   <Edit3 className="w-4 h-4" />
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={!isLiveCatalog || isBusy}
+                                  disabled={isBusy}
                                   onClick={async () => {
                                     setBusyProductId(product.id);
                                     try {
-                                      await deleteProduct(product.id);
+                                      await deleteProductApi(session.token, product.id);
+                                      await onRefresh();
                                       showToast(`Deleted ${product.sku}.`);
+                                    } catch (err) {
+                                      showError(err, 'Could not delete product.');
                                     } finally {
                                       setBusyProductId(null);
                                     }
@@ -1045,7 +992,7 @@ export function AdminDashboard({
                 </div>
                 <button
                   type="submit"
-                  disabled={!isLiveCatalog || savingCat}
+                  disabled={savingCat}
                   className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#0F4C81] hover:bg-[#0B3B66] rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   {savingCat ? 'Adding...' : 'Create Category'}
@@ -1085,14 +1032,20 @@ export function AdminDashboard({
                           <td className="px-4 py-3 text-center">
                             <button
                               type="button"
-                              disabled={!isLiveCatalog}
                               onClick={async () => {
-                                await updateCategory(cat.id, { isActive: !cat.isActive });
-                                showToast(
-                                  `${cat.name} ${!cat.isActive ? 'activated' : 'hidden'}.`
-                                );
+                                try {
+                                  await updateCategoryApi(session.token, cat.id, {
+                                    isActive: !cat.isActive,
+                                  });
+                                  await onRefresh();
+                                  showToast(
+                                    `${cat.name} ${!cat.isActive ? 'activated' : 'hidden'}.`
+                                  );
+                                } catch (err) {
+                                  showError(err, 'Could not update category.');
+                                }
                               }}
-                              className={`px-2.5 py-1 text-xs font-medium rounded-md border cursor-pointer disabled:opacity-40 ${
+                              className={`px-2.5 py-1 text-xs font-medium rounded-md border cursor-pointer ${
                                 cat.isActive
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                   : 'bg-slate-100 text-slate-600 border-slate-200'
@@ -1104,15 +1057,20 @@ export function AdminDashboard({
                           <td className="px-4 py-3 text-right">
                             <button
                               type="button"
-                              disabled={!isLiveCatalog || skuCount > 0}
+                              disabled={skuCount > 0}
                               title={
                                 skuCount > 0
                                   ? 'Reassign or delete products in this category first'
                                   : 'Delete category'
                               }
                               onClick={async () => {
-                                await deleteCategory(cat.id);
-                                showToast(`Deleted category "${cat.name}".`);
+                                try {
+                                  await deleteCategoryApi(session.token, cat.id);
+                                  await onRefresh();
+                                  showToast(`Deleted category "${cat.name}".`);
+                                } catch (err) {
+                                  showError(err, 'Could not delete category.');
+                                }
                               }}
                               className="p-1.5 text-slate-400 hover:text-red-700 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                               aria-label={`Delete ${cat.name}`}
@@ -1138,7 +1096,7 @@ export function AdminDashboard({
                 <ShieldCheck className="w-5 h-5 text-[#0F4C81] shrink-0" />
                 <div>
                   <p className="text-sm font-semibold text-slate-900">
-                    Admin OTP Mobile: <span className="font-mono">+91 {ADMIN_MOBILE_LOCAL}</span>
+                    Admin Mobile: <span className="font-mono">+91 {adminMobile}</span> (PIN Protected)
                   </p>
                   <p className="text-xs text-slate-500">
                     Only customer mobile numbers added and marked Permitted below can enter the wholesale catalog.
@@ -1274,7 +1232,7 @@ export function AdminDashboard({
                         No permitted customer numbers yet
                       </p>
                       <p className="text-xs text-slate-500 mt-1">
-                        Add a customer mobile number on the left to allow them into the HIRA TRADING INC catalog.
+                        Add a customer mobile number on the left to allow them into the {settings.shopName} catalog.
                       </p>
                     </div>
                   ) : (
@@ -1308,12 +1266,21 @@ export function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await toggleAllowedBuyerActive(buyer, !buyer.isActive);
-                                    showToast(
-                                      `${buyer.phoneE164} access ${
-                                        !buyer.isActive ? 'permitted' : 'revoked'
-                                      }.`
-                                    );
+                                    try {
+                                      await toggleAllowedBuyerApi(
+                                        session.token,
+                                        buyer.id,
+                                        !buyer.isActive
+                                      );
+                                      await onRefresh();
+                                      showToast(
+                                        `${buyer.phoneE164} access ${
+                                          !buyer.isActive ? 'permitted' : 'revoked'
+                                        }.`
+                                      );
+                                    } catch (err) {
+                                      showError(err, 'Could not update buyer access.');
+                                    }
                                   }}
                                   className={`px-2.5 py-1 text-xs font-medium rounded-md border cursor-pointer ${
                                     buyer.isActive
@@ -1328,8 +1295,13 @@ export function AdminDashboard({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await deleteAllowedBuyer(buyer);
-                                    showToast(`Removed ${buyer.phoneE164} from permitted list.`);
+                                    try {
+                                      await deleteAllowedBuyerApi(session.token, buyer.id);
+                                      await onRefresh();
+                                      showToast(`Removed ${buyer.phoneE164} from permitted list.`);
+                                    } catch (err) {
+                                      showError(err, 'Could not remove buyer.');
+                                    }
                                   }}
                                   className="p-1.5 text-slate-400 hover:text-red-700 rounded-md cursor-pointer"
                                   aria-label={`Remove ${buyer.phoneE164}`}
@@ -1378,14 +1350,14 @@ export function AdminDashboard({
                   No wholesale orders in this queue
                 </h3>
                 <p className="text-sm text-slate-500 mt-1">
-                  Submitted dealer orders from the Viewer Panel appear here in real time.
+                  Submitted dealer orders from the Viewer Panel appear here automatically.
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
                 {filteredOrders.map((order) => {
                   const isOpen = expandedOrderId === order.id;
-                  const items = orderItemsMap[order.id] || [];
+                  const items = order.items || [];
                   const isBusy = updatingOrderId === order.id;
 
                   return (
@@ -1449,7 +1421,7 @@ export function AdminDashboard({
 
                           <button
                             type="button"
-                            onClick={() => void handleExpandOrder(order)}
+                            onClick={() => setExpandedOrderId(isOpen ? null : order.id)}
                             className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
                           >
                             {isOpen ? 'Hide Items' : 'View Items'}
