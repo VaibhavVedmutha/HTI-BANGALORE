@@ -46,6 +46,32 @@ interface StoredProduct {
   updatedAt: string;
 }
 
+interface StoredAdminAccessPerson {
+  id: string;
+  fullName: string;
+  personalPhone: string;
+  designation: string;
+  email: string;
+  city: string;
+  address: string;
+  idReference: string;
+  notes: string;
+  isActive: boolean;
+  grantedAt: string;
+  updatedAt: string;
+}
+
+interface StoredAdminLoginLog {
+  id: string;
+  mobile: string;
+  operatorName: string;
+  status: 'success' | 'failed';
+  reason: string;
+  ipAddress: string;
+  userAgent: string;
+  timestamp: string;
+}
+
 interface StoredAllowedBuyer {
   id: string;
   phoneDigits: string;
@@ -53,9 +79,14 @@ interface StoredAllowedBuyer {
   phoneHash: string;
   customerName: string;
   firmName: string;
+  email: string;
   city: string;
+  address: string;
+  gstNumber: string;
   notes: string;
   isActive: boolean;
+  lastLoginAt: string | null;
+  loginCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -71,6 +102,7 @@ interface StoredOrderItem {
   packSize: number;
   quantity: number;
   lineTotal: number;
+  imageUrl?: string;
 }
 
 interface StoredOrder {
@@ -109,6 +141,8 @@ interface StoreData {
   categories: StoredCategory[];
   products: StoredProduct[];
   allowedBuyers: StoredAllowedBuyer[];
+  adminAccessPeople: StoredAdminAccessPerson[];
+  adminLoginLogs: StoredAdminLoginLog[];
   orders: StoredOrder[];
 }
 
@@ -152,10 +186,15 @@ function normalizePhone(raw: unknown): { digits: string; e164: string; local10: 
   return null;
 }
 
+// Single authorized admin mobile number (strictly enforced — only 8722263556 has admin access)
+const LOCKED_ADMIN_MOBILE = {
+  digits: '918722263556',
+  e164: '+918722263556',
+  local10: '8722263556',
+} as const;
+
 function getConfiguredAdminMobile(): { digits: string; e164: string; local10: string } {
-  const fromEnv = normalizePhone(process.env.ADMIN_MOBILE);
-  if (fromEnv) return fromEnv;
-  return { digits: '918722263556', e164: '+918722263556', local10: '8722263556' };
+  return LOCKED_ADMIN_MOBILE;
 }
 
 function getEnvAdminPin(): string {
@@ -288,8 +327,8 @@ function createInitialStore(): StoreData {
       tagline: 'Wholesale Knitwear & Winter Apparel',
       currencySymbol: '₹',
       dispatchNote: '',
-      contactPhone: '948937166',
-      location: 'Bangalore',
+      contactPhone: '9448937166',
+      location: '',
       updatedAt: now,
     },
     categories: [
@@ -485,6 +524,23 @@ function createInitialStore(): StoreData {
       },
     ],
     allowedBuyers: [],
+    adminAccessPeople: [
+      {
+        id: 'adm_primary_owner',
+        fullName: 'Primary Owner (HIRA TRADING INC)',
+        personalPhone: '8722263556',
+        designation: 'Owner / Sole Admin Mobile',
+        email: '',
+        city: '',
+        address: '',
+        idReference: 'PRIMARY-ADMIN',
+        notes: 'Primary authorized admin mobile number (+91 8722263556).',
+        isActive: true,
+        grantedAt: now,
+        updatedAt: now,
+      },
+    ],
+    adminLoginLogs: [],
     orders: [],
   };
 }
@@ -493,9 +549,72 @@ function loadStore(): StoreData {
   try {
     if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as StoreData;
+      const parsed = JSON.parse(raw) as Partial<StoreData>;
       if (parsed && Array.isArray(parsed.categories) && Array.isArray(parsed.products)) {
-        return parsed;
+        const now = new Date().toISOString();
+        let needsSave = false;
+        const rawSettings = parsed.settings || createInitialStore().settings;
+        const migratedSettings: StoredSettings = { ...rawSettings };
+        if (migratedSettings.contactPhone === '948937166') {
+          migratedSettings.contactPhone = '9448937166';
+          migratedSettings.updatedAt = now;
+          needsSave = true;
+        }
+        if (migratedSettings.location.trim().toLowerCase() === 'bangalore') {
+          migratedSettings.location = '';
+          migratedSettings.updatedAt = now;
+          needsSave = true;
+        }
+        const migratedBuyers: StoredAllowedBuyer[] = (parsed.allowedBuyers || []).map((b) => ({
+          ...b,
+          email: typeof b.email === 'string' ? b.email : '',
+          address: typeof b.address === 'string' ? b.address : '',
+          gstNumber: typeof b.gstNumber === 'string' ? b.gstNumber : '',
+          lastLoginAt: b.lastLoginAt ?? null,
+          loginCount: typeof b.loginCount === 'number' ? b.loginCount : 0,
+        }));
+        const migratedPeople: StoredAdminAccessPerson[] = Array.isArray(parsed.adminAccessPeople)
+          ? parsed.adminAccessPeople.map((p) => {
+              if (
+                p.id === 'adm_primary_owner' &&
+                (p.city.trim().toLowerCase() === 'bangalore' ||
+                  p.address.trim().toLowerCase() === 'bangalore')
+              ) {
+                needsSave = true;
+                return { ...p, city: '', address: '', updatedAt: now };
+              }
+              return p;
+            })
+          : [
+              {
+                id: 'adm_primary_owner',
+                fullName: 'Primary Owner (HIRA TRADING INC)',
+                personalPhone: '8722263556',
+                designation: 'Owner / Sole Admin Mobile',
+                email: '',
+                city: '',
+                address: '',
+                idReference: 'PRIMARY-ADMIN',
+                notes: 'Primary authorized admin mobile number (+91 8722263556).',
+                isActive: true,
+                grantedAt: now,
+                updatedAt: now,
+              },
+            ];
+        const loaded: StoreData = {
+          adminPinCredential: parsed.adminPinCredential ?? null,
+          settings: migratedSettings,
+          categories: parsed.categories,
+          products: parsed.products,
+          allowedBuyers: migratedBuyers,
+          adminAccessPeople: migratedPeople,
+          adminLoginLogs: Array.isArray(parsed.adminLoginLogs) ? parsed.adminLoginLogs : [],
+          orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+        };
+        if (needsSave) {
+          saveStore(loaded);
+        }
+        return loaded;
       }
     }
   } catch {
@@ -562,6 +681,27 @@ function requireAnySession(req: AuthedRequest, res: Response, next: NextFunction
   next();
 }
 
+function recordAdminLoginLog(
+  req: Request,
+  entry: { mobile: string; operatorName: string; status: 'success' | 'failed'; reason: string }
+): void {
+  const log: StoredAdminLoginLog = {
+    id: generateId('log'),
+    mobile: entry.mobile.slice(0, 20),
+    operatorName: entry.operatorName.slice(0, 100),
+    status: entry.status,
+    reason: entry.reason.slice(0, 140),
+    ipAddress: (req.ip || 'unknown').slice(0, 64),
+    userAgent: String(req.headers['user-agent'] || 'Unknown').slice(0, 200),
+    timestamp: new Date().toISOString(),
+  };
+  store.adminLoginLogs.unshift(log);
+  if (store.adminLoginLogs.length > 200) {
+    store.adminLoginLogs = store.adminLoginLogs.slice(0, 200);
+  }
+  saveStore(store);
+}
+
 function requireAdminSession(req: AuthedRequest, res: Response, next: NextFunction): void {
   const token = extractBearerToken(req);
   if (!token) {
@@ -569,7 +709,8 @@ function requireAdminSession(req: AuthedRequest, res: Response, next: NextFuncti
     return;
   }
   const session = verifySessionToken(token);
-  if (!session || session.role !== 'admin') {
+  const adminMob = getConfiguredAdminMobile();
+  if (!session || session.role !== 'admin' || session.mobileDigits !== adminMob.digits) {
     res.status(403).json({ error: 'Admin access denied.' });
     return;
   }
@@ -610,9 +751,19 @@ async function startServer() {
     const adminMob = getConfiguredAdminMobile();
     const enteredMob = normalizePhone(req.body?.mobile);
     const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    const operatorName =
+      typeof req.body?.operatorName === 'string' && req.body.operatorName.trim()
+        ? req.body.operatorName.trim().slice(0, 100)
+        : 'Primary Admin';
 
     if (!enteredMob || enteredMob.digits !== adminMob.digits) {
-      res.status(403).json({ error: 'Unauthorized admin mobile number.' });
+      recordAdminLoginLog(req, {
+        mobile: enteredMob?.local10 || String(req.body?.mobile || '').slice(0, 20),
+        operatorName,
+        status: 'failed',
+        reason: 'Unauthorized mobile number attempted Admin PIN setup',
+      });
+      res.status(403).json({ error: 'Only mobile number 8722263556 is authorized for Admin access.' });
       return;
     }
     if (!/^\d{6}$/.test(pin)) {
@@ -621,7 +772,12 @@ async function startServer() {
     }
 
     store.adminPinCredential = hashPin(pin);
-    saveStore(store);
+    recordAdminLoginLog(req, {
+      mobile: adminMob.local10,
+      operatorName,
+      status: 'success',
+      reason: 'Initial Admin PIN activated & signed in',
+    });
 
     const token = signSessionToken({
       role: 'admin',
@@ -633,10 +789,11 @@ async function startServer() {
       role: 'admin',
       mobile: adminMob.local10,
       e164: adminMob.e164,
+      operatorName,
     });
   });
 
-  // Admin Login with Mobile + PIN only
+  // Admin Login with Single Mobile (8722263556) + Locked PIN only
   app.post('/api/admin/login', (req, res) => {
     const ip = req.ip || 'unknown';
     if (!checkAuthRateLimit(ip)) {
@@ -647,9 +804,19 @@ async function startServer() {
     const adminMob = getConfiguredAdminMobile();
     const enteredMob = normalizePhone(req.body?.mobile);
     const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+    const operatorName =
+      typeof req.body?.operatorName === 'string' && req.body.operatorName.trim()
+        ? req.body.operatorName.trim().slice(0, 100)
+        : 'Primary Admin';
 
     if (!enteredMob || enteredMob.digits !== adminMob.digits) {
-      res.status(401).json({ error: 'Invalid admin mobile number or PIN.' });
+      recordAdminLoginLog(req, {
+        mobile: enteredMob?.local10 || String(req.body?.mobile || '').slice(0, 20),
+        operatorName,
+        status: 'failed',
+        reason: 'Unauthorized mobile number attempted Admin login',
+      });
+      res.status(403).json({ error: 'Only mobile number 8722263556 is authorized for Admin access.' });
       return;
     }
 
@@ -668,9 +835,22 @@ async function startServer() {
     }
 
     if (!valid) {
+      recordAdminLoginLog(req, {
+        mobile: adminMob.local10,
+        operatorName,
+        status: 'failed',
+        reason: 'Incorrect Admin PIN',
+      });
       res.status(401).json({ error: 'Invalid admin mobile number or PIN.' });
       return;
     }
+
+    recordAdminLoginLog(req, {
+      mobile: adminMob.local10,
+      operatorName,
+      status: 'success',
+      reason: 'Signed in with Admin Mobile + PIN',
+    });
 
     const token = signSessionToken({
       role: 'admin',
@@ -683,6 +863,7 @@ async function startServer() {
       role: 'admin',
       mobile: adminMob.local10,
       e164: adminMob.e164,
+      operatorName,
     });
   });
 
@@ -713,11 +894,18 @@ async function startServer() {
       (b) => b.phoneDigits === entered.digits && b.isActive
     );
     if (!buyer) {
+      const shopLabel = store.settings.location
+        ? `${store.settings.shopName}, ${store.settings.location}`
+        : store.settings.shopName;
       res.status(403).json({
-        error: `Mobile number ${entered.local10} is not permitted. Contact ${store.settings.shopName}, ${store.settings.location} (Mob: ${store.settings.contactPhone}) to authorize access.`,
+        error: `Mobile number ${entered.local10} is not permitted. Contact ${shopLabel} (Mob: ${store.settings.contactPhone}) to authorize access.`,
       });
       return;
     }
+
+    buyer.lastLoginAt = new Date().toISOString();
+    buyer.loginCount = (buyer.loginCount || 0) + 1;
+    saveStore(store);
 
     const token = signSessionToken({
       role: 'customer',
@@ -799,6 +987,7 @@ async function startServer() {
         packSize: prod.packSize,
         quantity: qty,
         lineTotal: qty * prod.wholesalePrice,
+        imageUrl: prod.imageUrl,
       });
     }
 
@@ -843,6 +1032,8 @@ async function startServer() {
       ),
       products: [...store.products].sort((a, b) => a.sku.localeCompare(b.sku)),
       allowedBuyers: store.allowedBuyers,
+      adminAccessPeople: store.adminAccessPeople,
+      adminLoginLogs: store.adminLoginLogs,
       orders: store.orders,
       adminMobile: getConfiguredAdminMobile().local10,
     });
@@ -1041,11 +1232,18 @@ async function startServer() {
     res.json({ deleted: true });
   });
 
-  // Permitted Customer Mobile Numbers CRUD
+  // Permitted Customer Mobile Numbers CRUD (stores complete buyer information)
   app.post('/api/admin/buyers', requireAdminSession, (req, res) => {
     const normalized = normalizePhone(req.body?.phone);
     if (!normalized) {
       res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+      return;
+    }
+    const adminMob = getConfiguredAdminMobile();
+    if (normalized.digits === adminMob.digits) {
+      res.status(400).json({
+        error: '8722263556 is reserved exclusively for Admin access and cannot be added as a customer.',
+      });
       return;
     }
     const customerName =
@@ -1054,7 +1252,12 @@ async function startServer() {
         : 'Wholesale Customer';
     const firmName =
       typeof req.body?.firmName === 'string' ? req.body.firmName.trim().slice(0, 140) : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 140) : '';
     const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 100) : '';
+    const address =
+      typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 260) : '';
+    const gstNumber =
+      typeof req.body?.gstNumber === 'string' ? req.body.gstNumber.trim().slice(0, 30) : '';
     const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 300) : '';
     const now = new Date().toISOString();
 
@@ -1062,7 +1265,10 @@ async function startServer() {
     if (existing) {
       existing.customerName = customerName;
       existing.firmName = firmName;
+      existing.email = email;
       existing.city = city;
+      existing.address = address;
+      existing.gstNumber = gstNumber;
       existing.notes = notes;
       existing.isActive = true;
       existing.updatedAt = now;
@@ -1078,9 +1284,14 @@ async function startServer() {
       phoneHash: sha256Hex(normalized.digits),
       customerName,
       firmName,
+      email,
       city,
+      address,
+      gstNumber,
       notes,
       isActive: true,
+      lastLoginAt: null,
+      loginCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -1105,6 +1316,65 @@ async function startServer() {
 
   app.delete('/api/admin/buyers/:id', requireAdminSession, (req, res) => {
     store.allowedBuyers = store.allowedBuyers.filter((b) => b.id !== req.params.id);
+    saveStore(store);
+    res.json({ deleted: true });
+  });
+
+  // Stored Directory of People Given Admin Access (login still strictly locked to 8722263556 + PIN)
+  app.post('/api/admin/access-people', requireAdminSession, (req, res) => {
+    const fullName =
+      typeof req.body?.fullName === 'string' ? req.body.fullName.trim().slice(0, 120) : '';
+    const personalPhone =
+      typeof req.body?.personalPhone === 'string' ? req.body.personalPhone.trim().slice(0, 30) : '';
+    if (!fullName) {
+      res.status(400).json({ error: 'Full name is required.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const record: StoredAdminAccessPerson = {
+      id: generateId('adm'),
+      fullName,
+      personalPhone,
+      designation:
+        typeof req.body?.designation === 'string' ? req.body.designation.trim().slice(0, 100) : '',
+      email: typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 140) : '',
+      city: typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 100) : '',
+      address: typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 260) : '',
+      idReference:
+        typeof req.body?.idReference === 'string' ? req.body.idReference.trim().slice(0, 80) : '',
+      notes: typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 300) : '',
+      isActive: true,
+      grantedAt: now,
+      updatedAt: now,
+    };
+    store.adminAccessPeople.unshift(record);
+    saveStore(store);
+    res.status(201).json(record);
+  });
+
+  app.patch('/api/admin/access-people/:id', requireAdminSession, (req, res) => {
+    const person = store.adminAccessPeople.find((p) => p.id === req.params.id);
+    if (!person) {
+      res.status(404).json({ error: 'Admin access record not found.' });
+      return;
+    }
+    if (typeof req.body?.isActive === 'boolean') {
+      person.isActive = req.body.isActive;
+    }
+    if (typeof req.body?.notes === 'string') {
+      person.notes = req.body.notes.trim().slice(0, 300);
+    }
+    person.updatedAt = new Date().toISOString();
+    saveStore(store);
+    res.json(person);
+  });
+
+  app.delete('/api/admin/access-people/:id', requireAdminSession, (req, res) => {
+    if (req.params.id === 'adm_primary_owner') {
+      res.status(400).json({ error: 'Primary admin owner record cannot be deleted.' });
+      return;
+    }
+    store.adminAccessPeople = store.adminAccessPeople.filter((p) => p.id !== req.params.id);
     saveStore(store);
     res.json({ deleted: true });
   });

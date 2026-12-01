@@ -1,4 +1,6 @@
 import type {
+  AdminAccessPerson,
+  AdminLoginLog,
   AllowedBuyer,
   AuthSession,
   Category,
@@ -20,6 +22,7 @@ import {
   STARTER_PRODUCTS,
 } from './catalogData';
 
+// Single locked admin mobile number (only 8722263556 has Admin access)
 const ADMIN_MOBILE_LOCAL = '8722263556';
 const ADMIN_MOBILE_DIGITS = '918722263556';
 const ADMIN_MOBILE_E164 = '+918722263556';
@@ -31,6 +34,8 @@ interface StaticStoreData {
   categories: Category[];
   products: Product[];
   allowedBuyers: AllowedBuyer[];
+  adminAccessPeople: AdminAccessPerson[];
+  adminLoginLogs: AdminLoginLog[];
   orders: WholesaleOrder[];
 }
 
@@ -79,6 +84,23 @@ async function sha256Hex(value: string): Promise<string> {
     .join('');
 }
 
+function defaultPrimaryAdminRecord(now: string): AdminAccessPerson {
+  return {
+    id: 'adm_primary_owner',
+    fullName: 'Primary Owner (HIRA TRADING INC)',
+    personalPhone: ADMIN_MOBILE_LOCAL,
+    designation: 'Owner / Sole Admin Mobile',
+    email: '',
+    city: '',
+    address: '',
+    idReference: 'PRIMARY-ADMIN',
+    notes: 'Primary authorized admin mobile number (+91 8722263556).',
+    isActive: true,
+    grantedAt: now,
+    updatedAt: now,
+  };
+}
+
 function createInitialData(): StaticStoreData {
   const now = new Date().toISOString();
   return {
@@ -87,6 +109,8 @@ function createInitialData(): StaticStoreData {
     categories: STARTER_CATEGORIES.map((c) => ({ ...c, createdAt: now, updatedAt: now })),
     products: STARTER_PRODUCTS.map((p) => ({ ...p, createdAt: now, updatedAt: now })),
     allowedBuyers: [],
+    adminAccessPeople: [defaultPrimaryAdminRecord(now)],
+    adminLoginLogs: [],
     orders: [],
   };
 }
@@ -95,9 +119,56 @@ function readData(): StaticStoreData {
   try {
     const raw = window.localStorage.getItem(DATA_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as StaticStoreData;
+      const parsed = JSON.parse(raw) as Partial<StaticStoreData>;
       if (parsed && Array.isArray(parsed.categories) && Array.isArray(parsed.products)) {
-        return parsed;
+        const now = new Date().toISOString();
+        let needsSave = false;
+        const rawSettings = parsed.settings || { ...DEFAULT_STOREFRONT_SETTINGS, updatedAt: now };
+        const migratedSettings: StorefrontSettings = { ...rawSettings };
+        if (migratedSettings.contactPhone === '948937166') {
+          migratedSettings.contactPhone = '9448937166';
+          migratedSettings.updatedAt = now;
+          needsSave = true;
+        }
+        if (migratedSettings.location.trim().toLowerCase() === 'bangalore') {
+          migratedSettings.location = '';
+          migratedSettings.updatedAt = now;
+          needsSave = true;
+        }
+        const migratedPeople = Array.isArray(parsed.adminAccessPeople)
+          ? parsed.adminAccessPeople.map((p) => {
+              if (
+                p.id === 'adm_primary_owner' &&
+                (p.city.trim().toLowerCase() === 'bangalore' ||
+                  p.address.trim().toLowerCase() === 'bangalore')
+              ) {
+                needsSave = true;
+                return { ...p, city: '', address: '', updatedAt: now };
+              }
+              return p;
+            })
+          : [defaultPrimaryAdminRecord(now)];
+        const result: StaticStoreData = {
+          adminPinCredential: parsed.adminPinCredential ?? null,
+          settings: migratedSettings,
+          categories: parsed.categories,
+          products: parsed.products,
+          allowedBuyers: (parsed.allowedBuyers || []).map((b) => ({
+            ...b,
+            email: typeof b.email === 'string' ? b.email : '',
+            address: typeof b.address === 'string' ? b.address : '',
+            gstNumber: typeof b.gstNumber === 'string' ? b.gstNumber : '',
+            lastLoginAt: b.lastLoginAt ?? null,
+            loginCount: typeof b.loginCount === 'number' ? b.loginCount : 0,
+          })),
+          adminAccessPeople: migratedPeople,
+          adminLoginLogs: Array.isArray(parsed.adminLoginLogs) ? parsed.adminLoginLogs : [],
+          orders: Array.isArray(parsed.orders) ? parsed.orders : [],
+        };
+        if (needsSave) {
+          writeData(result);
+        }
+        return result;
       }
     }
   } catch {
@@ -123,10 +194,31 @@ function createError(message: string, status: number, data: Record<string, unkno
   return err;
 }
 
+function appendLoginLog(
+  data: StaticStoreData,
+  entry: { mobile: string; operatorName: string; status: 'success' | 'failed'; reason: string }
+) {
+  const log: AdminLoginLog = {
+    id: generateSafeId('log'),
+    mobile: entry.mobile.slice(0, 20),
+    operatorName: entry.operatorName.slice(0, 100),
+    status: entry.status,
+    reason: entry.reason.slice(0, 140),
+    ipAddress: 'Static Browser',
+    userAgent: (navigator.userAgent || 'Browser').slice(0, 200),
+    timestamp: new Date().toISOString(),
+  };
+  data.adminLoginLogs.unshift(log);
+  if (data.adminLoginLogs.length > 200) {
+    data.adminLoginLogs = data.adminLoginLogs.slice(0, 200);
+  }
+  writeData(data);
+}
+
 function assertSession(token: string, requireAdmin = false) {
   const sess = activeMemorySessions.get(token);
   if (!sess) throw createError('Session expired or invalid.', 401);
-  if (requireAdmin && sess.role !== 'admin') {
+  if (requireAdmin && (sess.role !== 'admin' || sess.mobileDigits !== ADMIN_MOBILE_DIGITS)) {
     throw createError('Admin access denied.', 403);
   }
   if (sess.role === 'customer') {
@@ -151,14 +243,21 @@ export const staticFallback = {
     };
   },
 
-  async setupAdminPin(mobile: string, pin: string): Promise<AuthSession> {
+  async setupAdminPin(mobile: string, pin: string, operatorName = 'Primary Admin'): Promise<AuthSession> {
     const data = readData();
     if (data.adminPinCredential !== null) {
       throw createError('Admin PIN is already configured.', 403);
     }
+    const cleanOperator = operatorName.trim().slice(0, 100) || 'Primary Admin';
     const normalized = normalizePhoneInput(mobile);
     if (!normalized || normalized.digits !== ADMIN_MOBILE_DIGITS) {
-      throw createError('Unauthorized admin mobile number.', 403);
+      appendLoginLog(data, {
+        mobile: normalized?.local10 || mobile.slice(0, 20),
+        operatorName: cleanOperator,
+        status: 'failed',
+        reason: 'Unauthorized mobile number attempted Admin PIN setup',
+      });
+      throw createError('Only mobile number 8722263556 is authorized for Admin access.', 403);
     }
     if (!/^\d{6}$/.test(pin.trim())) {
       throw createError('Admin PIN must be a 6-digit number.', 400);
@@ -166,7 +265,12 @@ export const staticFallback = {
     const salt = randomHex(16);
     const hash = await derivePinHash(pin.trim(), salt);
     data.adminPinCredential = { salt, hash };
-    writeData(data);
+    appendLoginLog(data, {
+      mobile: ADMIN_MOBILE_LOCAL,
+      operatorName: cleanOperator,
+      status: 'success',
+      reason: 'Initial Admin PIN activated & signed in',
+    });
 
     const token = `static_${randomHex(24)}`;
     activeMemorySessions.set(token, { role: 'admin', mobileDigits: ADMIN_MOBILE_DIGITS });
@@ -175,14 +279,26 @@ export const staticFallback = {
       role: 'admin',
       mobile: ADMIN_MOBILE_LOCAL,
       e164: ADMIN_MOBILE_E164,
+      operatorName: cleanOperator,
     };
   },
 
-  async loginAdminWithPin(mobile: string, pin: string): Promise<AuthSession> {
+  async loginAdminWithPin(
+    mobile: string,
+    pin: string,
+    operatorName = 'Primary Admin'
+  ): Promise<AuthSession> {
     const data = readData();
+    const cleanOperator = operatorName.trim().slice(0, 100) || 'Primary Admin';
     const normalized = normalizePhoneInput(mobile);
     if (!normalized || normalized.digits !== ADMIN_MOBILE_DIGITS) {
-      throw createError('Invalid admin mobile number or PIN.', 401);
+      appendLoginLog(data, {
+        mobile: normalized?.local10 || mobile.slice(0, 20),
+        operatorName: cleanOperator,
+        status: 'failed',
+        reason: 'Unauthorized mobile number attempted Admin login',
+      });
+      throw createError('Only mobile number 8722263556 is authorized for Admin access.', 403);
     }
     if (!data.adminPinCredential) {
       throw createError(
@@ -193,8 +309,20 @@ export const staticFallback = {
     }
     const candidateHash = await derivePinHash(pin.trim(), data.adminPinCredential.salt);
     if (candidateHash !== data.adminPinCredential.hash) {
+      appendLoginLog(data, {
+        mobile: ADMIN_MOBILE_LOCAL,
+        operatorName: cleanOperator,
+        status: 'failed',
+        reason: 'Incorrect Admin PIN',
+      });
       throw createError('Invalid admin mobile number or PIN.', 401);
     }
+    appendLoginLog(data, {
+      mobile: ADMIN_MOBILE_LOCAL,
+      operatorName: cleanOperator,
+      status: 'success',
+      reason: 'Signed in with Admin Mobile + PIN',
+    });
     const token = `static_${randomHex(24)}`;
     activeMemorySessions.set(token, { role: 'admin', mobileDigits: ADMIN_MOBILE_DIGITS });
     return {
@@ -202,6 +330,7 @@ export const staticFallback = {
       role: 'admin',
       mobile: ADMIN_MOBILE_LOCAL,
       e164: ADMIN_MOBILE_E164,
+      operatorName: cleanOperator,
     };
   },
 
@@ -222,11 +351,18 @@ export const staticFallback = {
       (b) => b.phoneDigits === normalized.digits && b.isActive
     );
     if (!buyer) {
+      const shopLabel = data.settings.location
+        ? `${data.settings.shopName}, ${data.settings.location}`
+        : data.settings.shopName;
       throw createError(
-        `Mobile number ${normalized.local10} is not permitted. Contact ${data.settings.shopName}, ${data.settings.location} (Mob: ${data.settings.contactPhone}) to authorize access.`,
+        `Mobile number ${normalized.local10} is not permitted. Contact ${shopLabel} (Mob: ${data.settings.contactPhone}) to authorize access.`,
         403
       );
     }
+    buyer.lastLoginAt = new Date().toISOString();
+    buyer.loginCount = (buyer.loginCount || 0) + 1;
+    writeData(data);
+
     const token = `static_${randomHex(24)}`;
     activeMemorySessions.set(token, { role: 'customer', mobileDigits: normalized.digits });
     return {
@@ -293,6 +429,7 @@ export const staticFallback = {
         packSize: prod.packSize,
         quantity: qty,
         lineTotal: qty * prod.wholesalePrice,
+        imageUrl: prod.imageUrl,
       });
     }
 
@@ -332,6 +469,8 @@ export const staticFallback = {
       ),
       products: [...data.products].sort((a, b) => a.sku.localeCompare(b.sku)),
       allowedBuyers: data.allowedBuyers,
+      adminAccessPeople: data.adminAccessPeople,
+      adminLoginLogs: data.adminLoginLogs,
       orders: data.orders,
       adminMobile: ADMIN_MOBILE_LOCAL,
     };
@@ -470,18 +609,36 @@ export const staticFallback = {
 
   async addAllowedBuyer(
     token: string,
-    input: { phone: string; customerName: string; firmName: string; city: string; notes: string }
+    input: {
+      phone: string;
+      customerName: string;
+      firmName: string;
+      email: string;
+      city: string;
+      address: string;
+      gstNumber: string;
+      notes: string;
+    }
   ): Promise<AllowedBuyer> {
     assertSession(token, true);
     const normalized = normalizePhoneInput(input.phone);
     if (!normalized) throw createError('Enter a valid 10-digit mobile number.', 400);
+    if (normalized.digits === ADMIN_MOBILE_DIGITS) {
+      throw createError(
+        '8722263556 is reserved exclusively for Admin access and cannot be added as a customer.',
+        400
+      );
+    }
     const data = readData();
     const now = new Date().toISOString();
     const existing = data.allowedBuyers.find((b) => b.phoneDigits === normalized.digits);
     if (existing) {
       existing.customerName = input.customerName.trim().slice(0, 120) || 'Wholesale Customer';
       existing.firmName = input.firmName.trim().slice(0, 140);
+      existing.email = input.email.trim().slice(0, 140);
       existing.city = input.city.trim().slice(0, 100);
+      existing.address = input.address.trim().slice(0, 260);
+      existing.gstNumber = input.gstNumber.trim().slice(0, 30);
       existing.notes = input.notes.trim().slice(0, 300);
       existing.isActive = true;
       existing.updatedAt = now;
@@ -495,9 +652,14 @@ export const staticFallback = {
       phoneHash: await sha256Hex(normalized.digits),
       customerName: input.customerName.trim().slice(0, 120) || 'Wholesale Customer',
       firmName: input.firmName.trim().slice(0, 140),
+      email: input.email.trim().slice(0, 140),
       city: input.city.trim().slice(0, 100),
+      address: input.address.trim().slice(0, 260),
+      gstNumber: input.gstNumber.trim().slice(0, 30),
       notes: input.notes.trim().slice(0, 300),
       isActive: true,
+      lastLoginAt: null,
+      loginCount: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -521,6 +683,65 @@ export const staticFallback = {
     assertSession(token, true);
     const data = readData();
     data.allowedBuyers = data.allowedBuyers.filter((b) => b.id !== buyerId);
+    writeData(data);
+    return { deleted: true };
+  },
+
+  addAdminAccessPerson(
+    token: string,
+    input: {
+      fullName: string;
+      personalPhone: string;
+      designation: string;
+      email: string;
+      city: string;
+      address: string;
+      idReference: string;
+      notes: string;
+    }
+  ): AdminAccessPerson {
+    assertSession(token, true);
+    const fullName = input.fullName.trim().slice(0, 120);
+    if (!fullName) throw createError('Full name is required.', 400);
+    const data = readData();
+    const now = new Date().toISOString();
+    const record: AdminAccessPerson = {
+      id: generateSafeId('adm'),
+      fullName,
+      personalPhone: input.personalPhone.trim().slice(0, 30),
+      designation: input.designation.trim().slice(0, 100),
+      email: input.email.trim().slice(0, 140),
+      city: input.city.trim().slice(0, 100),
+      address: input.address.trim().slice(0, 260),
+      idReference: input.idReference.trim().slice(0, 80),
+      notes: input.notes.trim().slice(0, 300),
+      isActive: true,
+      grantedAt: now,
+      updatedAt: now,
+    };
+    data.adminAccessPeople.unshift(record);
+    writeData(data);
+    return record;
+  },
+
+  toggleAdminAccessPerson(token: string, personId: string, isActive: boolean): AdminAccessPerson {
+    assertSession(token, true);
+    const data = readData();
+    const person = data.adminAccessPeople.find((p) => p.id === personId);
+    if (!person) throw createError('Admin access record not found.', 404);
+    person.isActive = isActive;
+    person.updatedAt = new Date().toISOString();
+    writeData(data);
+    return person;
+  },
+
+  deleteAdminAccessPerson(token: string, personId: string) {
+    assertSession(token, true);
+    if (personId === 'adm_primary_owner') {
+      throw createError('Primary admin owner record cannot be deleted.', 400);
+    }
+    const data = readData();
+    data.adminAccessPeople = data.adminAccessPeople.filter((p) => p.id !== personId);
     writeData(data);
     return { deleted: true };
   },

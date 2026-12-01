@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FolderTree,
+  ImageDown,
   LayoutDashboard,
   LogOut,
   Minus,
@@ -21,6 +22,8 @@ import {
   Users,
 } from 'lucide-react';
 import type {
+  AdminAccessPerson,
+  AdminLoginLog,
   AllowedBuyer,
   AuthSession,
   Category,
@@ -44,6 +47,8 @@ import {
   updateSettingsApi,
 } from '../lib/apiClient';
 import { formatCurrency, STANDARD_QTY_CHOICES } from '../lib/catalogData';
+import { downloadOrderSheetImage } from '../lib/orderSheetImage';
+import { AdminAccessPanel } from './AdminAccessPanel';
 import { ProductFormModal } from './ProductFormModal';
 import { ProductImage } from './ProductImage';
 
@@ -54,13 +59,22 @@ interface AdminDashboardProps {
   products: Product[];
   orders: WholesaleOrder[];
   allowedBuyers: AllowedBuyer[];
+  adminAccessPeople: AdminAccessPerson[];
+  adminLoginLogs: AdminLoginLog[];
   settings: StorefrontSettings;
   onRefresh: () => Promise<void>;
   onExitAdmin: () => void;
   onLogout: () => void;
 }
 
-type AdminTab = 'overview' | 'inventory' | 'categories' | 'customers' | 'orders' | 'settings';
+type AdminTab =
+  | 'overview'
+  | 'inventory'
+  | 'categories'
+  | 'customers'
+  | 'admin_access'
+  | 'orders'
+  | 'settings';
 
 export function AdminDashboard({
   session,
@@ -69,6 +83,8 @@ export function AdminDashboard({
   products,
   orders,
   allowedBuyers,
+  adminAccessPeople,
+  adminLoginLogs,
   settings,
   onRefresh,
   onExitAdmin,
@@ -97,7 +113,10 @@ export function AdminDashboard({
   const [buyerPhone, setBuyerPhone] = useState('');
   const [buyerName, setBuyerName] = useState('');
   const [buyerFirm, setBuyerFirm] = useState('');
+  const [buyerEmail, setBuyerEmail] = useState('');
   const [buyerCity, setBuyerCity] = useState('');
+  const [buyerAddress, setBuyerAddress] = useState('');
+  const [buyerGst, setBuyerGst] = useState('');
   const [buyerNotes, setBuyerNotes] = useState('');
   const [buyerSearch, setBuyerSearch] = useState('');
   const [savingBuyer, setSavingBuyer] = useState(false);
@@ -107,6 +126,15 @@ export function AdminDashboard({
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(null);
+
+  const productImageById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) {
+      map.set(p.id, p.imageUrl);
+    }
+    return map;
+  }, [products]);
 
   // Settings tab state
   const [shopName, setShopName] = useState(settings.shopName);
@@ -274,7 +302,10 @@ export function AdminDashboard({
         phone: buyerPhone,
         customerName: buyerName,
         firmName: buyerFirm,
+        email: buyerEmail,
         city: buyerCity,
+        address: buyerAddress,
+        gstNumber: buyerGst,
         notes: buyerNotes,
       });
       await onRefresh();
@@ -282,7 +313,10 @@ export function AdminDashboard({
       setBuyerPhone('');
       setBuyerName('');
       setBuyerFirm('');
+      setBuyerEmail('');
       setBuyerCity('');
+      setBuyerAddress('');
+      setBuyerGst('');
       setBuyerNotes('');
     } catch (err) {
       setBuyerError(err instanceof Error ? err.message : 'Could not add mobile number.');
@@ -346,6 +380,12 @@ export function AdminDashboard({
     { id: 'inventory', label: 'Inventory & Qty', icon: Boxes, count: products.length },
     { id: 'categories', label: 'Categories', icon: FolderTree, count: categories.length },
     { id: 'customers', label: 'Permitted Mobiles', icon: Users, count: activeBuyersCount },
+    {
+      id: 'admin_access',
+      label: 'Admin Access Records',
+      icon: ShieldCheck,
+      count: adminAccessPeople.length,
+    },
     { id: 'orders', label: 'Dealer Orders', icon: ClipboardList, count: pendingOrders.length },
     { id: 'settings', label: 'Shop Settings', icon: Settings },
   ];
@@ -359,7 +399,9 @@ export function AdminDashboard({
             <p className="text-xs font-medium text-slate-500">Admin Console</p>
             <p className="text-sm font-bold text-slate-900 truncate">{settings.shopName}</p>
             <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-              {settings.location} · {settings.contactPhone}
+              {[settings.location, settings.contactPhone ? `Mob: ${settings.contactPhone}` : '']
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           </div>
 
@@ -435,6 +477,7 @@ export function AdminDashboard({
               {tab === 'inventory' && 'Products & Viewer Quantity Control'}
               {tab === 'categories' && 'Product Categories'}
               {tab === 'customers' && 'Permitted Customer Mobile Numbers'}
+              {tab === 'admin_access' && 'Admin Access Records & Login History'}
               {tab === 'orders' && 'Incoming Dealer Orders'}
               {tab === 'settings' && 'Shop Profile & Contact Settings'}
             </h1>
@@ -1166,18 +1209,62 @@ export function AdminDashboard({
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      City
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={100}
-                      value={buyerCity}
-                      onChange={(e) => setBuyerCity(e.target.value)}
-                      placeholder="e.g. Bangalore, Mysore, Hubli"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        maxLength={140}
+                        value={buyerEmail}
+                        onChange={(e) => setBuyerEmail(e.target.value)}
+                        placeholder="buyer@shop.com"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        GSTIN
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={30}
+                        value={buyerGst}
+                        onChange={(e) => setBuyerGst(e.target.value)}
+                        placeholder="29AAAAA0000A1Z5"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        City
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={buyerCity}
+                        onChange={(e) => setBuyerCity(e.target.value)}
+                        placeholder="Enter city"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Address
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={260}
+                        value={buyerAddress}
+                        onChange={(e) => setBuyerAddress(e.target.value)}
+                        placeholder="Shop street / market"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#0F4C81]"
+                      />
+                    </div>
                   </div>
 
                   <div>
@@ -1241,8 +1328,8 @@ export function AdminDashboard({
                         <thead>
                           <tr className="text-left text-xs text-slate-500 bg-slate-50 border-b border-slate-200">
                             <th className="px-4 py-3 font-medium">Mobile</th>
-                            <th className="px-4 py-3 font-medium">Customer / Firm</th>
-                            <th className="px-4 py-3 font-medium">City</th>
+                            <th className="px-4 py-3 font-medium">Customer & Firm Details</th>
+                            <th className="px-4 py-3 font-medium">Location & Activity</th>
                             <th className="px-4 py-3 font-medium text-center">Access</th>
                             <th className="px-4 py-3 font-medium text-right">Remove</th>
                           </tr>
@@ -1255,13 +1342,28 @@ export function AdminDashboard({
                               </td>
                               <td className="px-4 py-3">
                                 <p className="font-medium text-slate-900">{buyer.customerName}</p>
-                                {(buyer.firmName || buyer.notes) && (
+                                {(buyer.firmName || buyer.gstNumber) && (
+                                  <p className="text-xs text-slate-600">
+                                    {[buyer.firmName, buyer.gstNumber ? `GST: ${buyer.gstNumber}` : '']
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </p>
+                                )}
+                                {(buyer.email || buyer.notes) && (
                                   <p className="text-xs text-slate-500">
-                                    {[buyer.firmName, buyer.notes].filter(Boolean).join(' · ')}
+                                    {[buyer.email, buyer.notes].filter(Boolean).join(' · ')}
                                   </p>
                                 )}
                               </td>
-                              <td className="px-4 py-3 text-slate-600">{buyer.city || '—'}</td>
+                              <td className="px-4 py-3 text-xs text-slate-600">
+                                <p>{[buyer.city, buyer.address].filter(Boolean).join(' · ') || '—'}</p>
+                                <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                                  Logins: {buyer.loginCount ?? 0}
+                                  {buyer.lastLoginAt
+                                    ? ` · Last: ${new Date(buyer.lastLoginAt).toLocaleDateString('en-IN')}`
+                                    : ''}
+                                </p>
+                              </td>
                               <td className="px-4 py-3 text-center">
                                 <button
                                   type="button"
@@ -1319,6 +1421,19 @@ export function AdminDashboard({
               </div>
             </div>
           </div>
+        )}
+
+        {/* TAB 4B: ADMIN ACCESS RECORDS & AUDIT LOG */}
+        {tab === 'admin_access' && (
+          <AdminAccessPanel
+            token={session.token}
+            adminMobile={adminMobile}
+            people={adminAccessPeople}
+            loginLogs={adminLoginLogs}
+            onRefresh={onRefresh}
+            onToast={showToast}
+            onError={showError}
+          />
         )}
 
         {/* TAB 5: ORDERS */}
@@ -1431,17 +1546,70 @@ export function AdminDashboard({
 
                       {isOpen && (
                         <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 space-y-3">
-                          {order.notes && (
-                            <p className="text-xs text-slate-600">
-                              Buyer Note: <span className="text-slate-900">{order.notes}</span>
-                            </p>
-                          )}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            {order.notes ? (
+                              <p className="text-xs text-slate-600">
+                                Buyer Note: <span className="text-slate-900">{order.notes}</span>
+                              </p>
+                            ) : (
+                              <span />
+                            )}
+                            <button
+                              type="button"
+                              disabled={downloadingOrderId === order.id}
+                              onClick={async () => {
+                                setDownloadingOrderId(order.id);
+                                try {
+                                  await downloadOrderSheetImage({
+                                    orderNumber: order.orderNumber,
+                                    dateLabel: order.createdAt
+                                      ? new Date(order.createdAt).toLocaleDateString('en-IN', {
+                                          day: '2-digit',
+                                          month: 'short',
+                                          year: 'numeric',
+                                        })
+                                      : undefined,
+                                    firmName: order.firmName,
+                                    buyerName: order.buyerName,
+                                    phone: order.phone,
+                                    city: order.city,
+                                    gstNumber: order.gstNumber,
+                                    notes: order.notes,
+                                    items: items.map((i) => ({
+                                      sku: i.sku,
+                                      productName: i.productName,
+                                      categoryName: i.categoryName,
+                                      packSize: i.packSize,
+                                      quantity: i.quantity,
+                                      unitPrice: i.unitPrice,
+                                      lineTotal: i.lineTotal,
+                                      imageUrl:
+                                        i.imageUrl || productImageById.get(i.productId) || '',
+                                    })),
+                                    settings,
+                                  });
+                                  showToast(`Downloaded Order Sheet Image for ${order.orderNumber}.`);
+                                } catch (err) {
+                                  showError(err, 'Could not generate order sheet image.');
+                                } finally {
+                                  setDownloadingOrderId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F4C81] bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                            >
+                              <ImageDown className="w-3.5 h-3.5" />
+                              {downloadingOrderId === order.id
+                                ? 'Generating PNG...'
+                                : 'Download Order Sheet Image'}
+                            </button>
+                          </div>
+
                           <div className="overflow-x-auto">
                             <table className="w-full text-xs">
                               <thead>
                                 <tr className="text-left text-slate-500 border-b border-slate-200">
-                                  <th className="pb-2 font-medium">SKU</th>
                                   <th className="pb-2 font-medium">Product</th>
+                                  <th className="pb-2 font-medium">SKU</th>
                                   <th className="pb-2 font-medium text-right">Qty</th>
                                   <th className="pb-2 font-medium text-right">Rate</th>
                                   <th className="pb-2 font-medium text-right">Line Total</th>
@@ -1450,10 +1618,24 @@ export function AdminDashboard({
                               <tbody className="divide-y divide-slate-200">
                                 {items.map((item) => (
                                   <tr key={item.id}>
-                                    <td className="py-2 font-mono text-slate-600">{item.sku}</td>
-                                    <td className="py-2 font-medium text-slate-900">
-                                      {item.productName}
+                                    <td className="py-2">
+                                      <div className="flex items-center gap-2.5">
+                                        <ProductImage
+                                          src={
+                                            item.imageUrl ||
+                                            productImageById.get(item.productId) ||
+                                            ''
+                                          }
+                                          alt={item.productName}
+                                          sku={item.sku}
+                                          className="w-11 h-9 rounded border border-slate-200 shrink-0"
+                                        />
+                                        <span className="font-medium text-slate-900">
+                                          {item.productName}
+                                        </span>
+                                      </div>
                                     </td>
+                                    <td className="py-2 font-mono text-slate-600">{item.sku}</td>
                                     <td className="py-2 text-right font-mono tabular-nums">
                                       {item.quantity} pcs
                                     </td>

@@ -59,8 +59,8 @@ export const DEFAULT_STOREFRONT_SETTINGS: StorefrontSettings = {
   tagline: 'Wholesale Knitwear & Winter Apparel',
   currencySymbol: '₹',
   dispatchNote: '',
-  contactPhone: '948937166',
-  location: 'Bangalore',
+  contactPhone: '9448937166',
+  location: '',
 };
 
 export const STARTER_CATEGORIES: Omit<Category, 'createdAt' | 'updatedAt'>[] = [

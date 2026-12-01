@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ShoppingBag } from 'lucide-react';
 import type {
+  AdminAccessPerson,
+  AdminLoginLog,
   AllowedBuyer,
   AuthSession,
   CartItem,
@@ -45,6 +47,8 @@ export default function App() {
   const [adminCategories, setAdminCategories] = useState<Category[]>([]);
   const [adminProducts, setAdminProducts] = useState<Product[]>([]);
   const [allowedBuyers, setAllowedBuyers] = useState<AllowedBuyer[]>([]);
+  const [adminAccessPeople, setAdminAccessPeople] = useState<AdminAccessPerson[]>([]);
+  const [adminLoginLogs, setAdminLoginLogs] = useState<AdminLoginLog[]>([]);
   const [allOrders, setAllOrders] = useState<WholesaleOrder[]>([]);
   const [buyerOrders, setBuyerOrders] = useState<WholesaleOrder[]>([]);
   const [adminMobile, setAdminMobile] = useState('8722263556');
@@ -86,6 +90,8 @@ export default function App() {
         setAdminCategories(adminState.categories);
         setAdminProducts(adminState.products);
         setAllowedBuyers(adminState.allowedBuyers);
+        setAdminAccessPeople(adminState.adminAccessPeople || []);
+        setAdminLoginLogs(adminState.adminLoginLogs || []);
         setAllOrders(adminState.orders);
         setAdminMobile(adminState.adminMobile);
         setViewerCategories(catalogState.categories);
@@ -193,6 +199,8 @@ export default function App() {
     setAdminCategories([]);
     setAdminProducts([]);
     setAllowedBuyers([]);
+    setAdminAccessPeople([]);
+    setAdminLoginLogs([]);
     setAllOrders([]);
     setBuyerOrders([]);
     setView('catalog');
@@ -310,6 +318,8 @@ export default function App() {
             products={adminProducts}
             orders={allOrders}
             allowedBuyers={allowedBuyers}
+            adminAccessPeople={adminAccessPeople}
+            adminLoginLogs={adminLoginLogs}
             settings={settings}
             onRefresh={refreshPortalData}
             onExitAdmin={() => setView('catalog')}

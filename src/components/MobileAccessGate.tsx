@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, KeyRound, Phone, ShieldCheck } from 'lucide-react';
+import { ArrowRight, KeyRound, Phone, ShieldCheck, User } from 'lucide-react';
 import type { AuthSession, StorefrontSettings } from '../types';
 import {
   ApiError,
@@ -8,6 +8,9 @@ import {
   setupAdminPin,
 } from '../lib/apiClient';
 import { normalizePhoneInput } from '../lib/catalogData';
+
+const LOCKED_ADMIN_LOCAL = '8722263556';
+const LOCKED_ADMIN_DIGITS = '918722263556';
 
 interface MobileAccessGateProps {
   settings: StorefrontSettings;
@@ -34,8 +37,9 @@ export function MobileAccessGate({
   const [checkingCustomer, setCheckingCustomer] = useState(false);
   const [customerError, setCustomerError] = useState('');
 
-  // Admin mobile + PIN state
-  const [adminPhone, setAdminPhone] = useState('8722263556');
+  // Admin mobile + PIN state (strictly single mobile 8722263556)
+  const [adminPhone, setAdminPhone] = useState(LOCKED_ADMIN_LOCAL);
+  const [operatorName, setOperatorName] = useState('');
   const [adminPin, setAdminPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [submittingAdmin, setSubmittingAdmin] = useState(false);
@@ -58,9 +62,9 @@ export function MobileAccessGate({
       onAuthenticated(session);
     } catch (err) {
       if (err instanceof ApiError && err.data?.isAdminMobile) {
-        setAdminPhone(normalized.local10);
+        setAdminPhone(LOCKED_ADMIN_LOCAL);
         setActiveTab('admin');
-        setAdminInfo('Admin mobile detected. Enter your 6-digit PIN to open the Admin Panel.');
+        setAdminInfo('Admin mobile detected. Enter your 6-digit security PIN to open the Admin Panel.');
         return;
       }
       setCustomerError(
@@ -79,14 +83,14 @@ export function MobileAccessGate({
     setAdminInfo('');
 
     const normalized = normalizePhoneInput(adminPhone);
-    if (!normalized) {
-      setAdminError('Enter a valid 10-digit admin mobile number.');
+    if (!normalized || normalized.digits !== LOCKED_ADMIN_DIGITS) {
+      setAdminError(`Only mobile number ${LOCKED_ADMIN_LOCAL} is authorized for Admin access.`);
       return;
     }
 
     const cleanedPin = adminPin.replace(/\D/g, '');
     if (cleanedPin.length !== 6) {
-      setAdminError('Enter your 6-digit Admin PIN.');
+      setAdminError('Enter your 6-digit Security PIN.');
       return;
     }
 
@@ -99,9 +103,10 @@ export function MobileAccessGate({
 
     setSubmittingAdmin(true);
     try {
+      const cleanOperator = operatorName.trim() || 'Primary Admin';
       const session = isSetupMode
-        ? await setupAdminPin(normalized.local10, cleanedPin)
-        : await loginAdminWithPin(normalized.local10, cleanedPin);
+        ? await setupAdminPin(normalized.local10, cleanedPin, cleanOperator)
+        : await loginAdminWithPin(normalized.local10, cleanedPin, cleanOperator);
 
       if (isSetupMode) {
         onPinConfigured();
@@ -113,7 +118,7 @@ export function MobileAccessGate({
     } catch (err) {
       if (err instanceof ApiError && err.data?.needsSetup) {
         setIsSetupMode(true);
-        setAdminInfo('Set your 6-digit Admin PIN below to activate PIN login.');
+        setAdminInfo('Activate your permanent 6-digit Admin Security PIN below.');
         return;
       }
       setAdminError(
@@ -132,7 +137,9 @@ export function MobileAccessGate({
             {settings.shopName}
           </h1>
           <p className="text-xs text-slate-500 mt-1.5 font-mono">
-            {settings.location} · Mob: {settings.contactPhone}
+            {[settings.location, settings.contactPhone ? `Mob: ${settings.contactPhone}` : '']
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         </div>
 
@@ -224,9 +231,9 @@ export function MobileAccessGate({
           <form onSubmit={handleAdminSubmit} className="mt-6 space-y-4">
             {isSetupMode && (
               <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed">
-                <p className="font-semibold text-slate-900">First-Time Admin PIN Setup</p>
+                <p className="font-semibold text-slate-900">One-Time Admin Security PIN Lock</p>
                 <p className="mt-0.5">
-                  Set your 6-digit Admin PIN once to lock access to the Admin Panel.
+                  Activate your permanent 6-digit Security PIN once. Only mobile {LOCKED_ADMIN_LOCAL} has Admin access.
                 </p>
               </div>
             )}
@@ -236,7 +243,7 @@ export function MobileAccessGate({
                 htmlFor="admin-mobile-input"
                 className="block text-xs font-medium text-slate-700 mb-1.5"
               >
-                Admin Mobile Number
+                Authorized Admin Mobile (Only {LOCKED_ADMIN_LOCAL})
               </label>
               <div className="relative">
                 <ShieldCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -250,8 +257,29 @@ export function MobileAccessGate({
                     setAdminPhone(e.target.value);
                     if (adminError) setAdminError('');
                   }}
-                  placeholder="Enter 10-digit admin mobile"
+                  placeholder={LOCKED_ADMIN_LOCAL}
                   className="w-full pl-10 pr-4 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/20 focus:border-[#0F4C81]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-operator-input"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                Operator / Person Name (Logged in Access Records)
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="admin-operator-input"
+                  type="text"
+                  maxLength={100}
+                  value={operatorName}
+                  onChange={(e) => setOperatorName(e.target.value)}
+                  placeholder="e.g. Owner / Store Manager"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F4C81]/20 focus:border-[#0F4C81]"
                 />
               </div>
             </div>
@@ -261,7 +289,7 @@ export function MobileAccessGate({
                 htmlFor="admin-pin-input"
                 className="block text-xs font-medium text-slate-700 mb-1.5"
               >
-                {isSetupMode ? 'Create 6-Digit Admin PIN' : '6-Digit Admin PIN'}
+                {isSetupMode ? 'Set Permanent 6-Digit Security PIN' : '6-Digit Security PIN'}
               </label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -289,7 +317,7 @@ export function MobileAccessGate({
                   htmlFor="admin-pin-confirm-input"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Confirm 6-Digit Admin PIN
+                  Confirm 6-Digit Security PIN
                 </label>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -331,10 +359,10 @@ export function MobileAccessGate({
               <span>
                 {submittingAdmin
                   ? isSetupMode
-                    ? 'Saving Admin PIN...'
+                    ? 'Activating Security PIN...'
                     : 'Signing In...'
                   : isSetupMode
-                    ? 'Set PIN & Open Admin Panel'
+                    ? 'Lock Security PIN & Open Admin'
                     : 'Sign In to Admin Panel'}
               </span>
               <ArrowRight className="w-4 h-4" />

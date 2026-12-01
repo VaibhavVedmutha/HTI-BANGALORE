@@ -1,7 +1,6 @@
 # HIRA TRADING INC — Wholesale Catalog & Distribution Portal
 
-**Location:** Bangalore  
-**Contact:** 948937166
+**Mob:** 9448937166
 
 A full-stack B2B wholesale knitwear and winter apparel portal featuring a buyer-facing **Viewer Panel** and a backend **Admin Dashboard** protected exclusively by **Mobile + PIN** authentication.
 

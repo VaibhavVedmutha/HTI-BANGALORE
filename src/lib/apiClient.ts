@@ -1,4 +1,6 @@
 import type {
+  AdminAccessPerson,
+  AdminLoginLog,
   AllowedBuyer,
   AuthSession,
   Category,
@@ -90,31 +92,39 @@ export async function fetchPublicInfo(): Promise<PublicInfoResponse> {
   return staticFallback.getPublicInfo();
 }
 
-export async function setupAdminPin(mobile: string, pin: string): Promise<AuthSession> {
+export async function setupAdminPin(
+  mobile: string,
+  pin: string,
+  operatorName?: string
+): Promise<AuthSession> {
   if (useStaticMode) {
     try {
-      return await staticFallback.setupAdminPin(mobile, pin);
+      return await staticFallback.setupAdminPin(mobile, pin, operatorName);
     } catch (err) {
       wrapStaticError(err);
     }
   }
   return apiRequest<AuthSession>('/api/admin/setup', {
     method: 'POST',
-    body: { mobile, pin },
+    body: { mobile, pin, operatorName },
   });
 }
 
-export async function loginAdminWithPin(mobile: string, pin: string): Promise<AuthSession> {
+export async function loginAdminWithPin(
+  mobile: string,
+  pin: string,
+  operatorName?: string
+): Promise<AuthSession> {
   if (useStaticMode) {
     try {
-      return await staticFallback.loginAdminWithPin(mobile, pin);
+      return await staticFallback.loginAdminWithPin(mobile, pin, operatorName);
     } catch (err) {
       wrapStaticError(err);
     }
   }
   return apiRequest<AuthSession>('/api/admin/login', {
     method: 'POST',
-    body: { mobile, pin },
+    body: { mobile, pin, operatorName },
   });
 }
 
@@ -189,6 +199,8 @@ export interface AdminStateResponse {
   categories: Category[];
   products: Product[];
   allowedBuyers: AllowedBuyer[];
+  adminAccessPeople: AdminAccessPerson[];
+  adminLoginLogs: AdminLoginLog[];
   orders: WholesaleOrder[];
   adminMobile: string;
 }
@@ -311,7 +323,16 @@ export async function deleteProductApi(
 
 export async function addAllowedBuyerApi(
   token: string,
-  input: { phone: string; customerName: string; firmName: string; city: string; notes: string }
+  input: {
+    phone: string;
+    customerName: string;
+    firmName: string;
+    email: string;
+    city: string;
+    address: string;
+    gstNumber: string;
+    notes: string;
+  }
 ): Promise<AllowedBuyer> {
   if (useStaticMode) {
     try {
@@ -358,6 +379,72 @@ export async function deleteAllowedBuyerApi(
     }
   }
   return apiRequest(`/api/admin/buyers/${encodeURIComponent(buyerId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function addAdminAccessPersonApi(
+  token: string,
+  input: {
+    fullName: string;
+    personalPhone: string;
+    designation: string;
+    email: string;
+    city: string;
+    address: string;
+    idReference: string;
+    notes: string;
+  }
+): Promise<AdminAccessPerson> {
+  if (useStaticMode) {
+    try {
+      return staticFallback.addAdminAccessPerson(token, input);
+    } catch (err) {
+      wrapStaticError(err);
+    }
+  }
+  return apiRequest<AdminAccessPerson>('/api/admin/access-people', {
+    method: 'POST',
+    token,
+    body: input,
+  });
+}
+
+export async function toggleAdminAccessPersonApi(
+  token: string,
+  personId: string,
+  isActive: boolean
+): Promise<AdminAccessPerson> {
+  if (useStaticMode) {
+    try {
+      return staticFallback.toggleAdminAccessPerson(token, personId, isActive);
+    } catch (err) {
+      wrapStaticError(err);
+    }
+  }
+  return apiRequest<AdminAccessPerson>(
+    `/api/admin/access-people/${encodeURIComponent(personId)}`,
+    {
+      method: 'PATCH',
+      token,
+      body: { isActive },
+    }
+  );
+}
+
+export async function deleteAdminAccessPersonApi(
+  token: string,
+  personId: string
+): Promise<{ deleted: boolean }> {
+  if (useStaticMode) {
+    try {
+      return staticFallback.deleteAdminAccessPerson(token, personId);
+    } catch (err) {
+      wrapStaticError(err);
+    }
+  }
+  return apiRequest(`/api/admin/access-people/${encodeURIComponent(personId)}`, {
     method: 'DELETE',
     token,
   });

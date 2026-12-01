@@ -5,8 +5,35 @@ export interface AuthSession {
   role: 'admin' | 'customer';
   mobile: string;
   e164: string;
+  operatorName?: string;
   customerName?: string;
   firmName?: string;
+}
+
+export interface AdminAccessPerson {
+  id: string;
+  fullName: string;
+  personalPhone: string;
+  designation: string;
+  email: string;
+  city: string;
+  address: string;
+  idReference: string;
+  notes: string;
+  isActive: boolean;
+  grantedAt: string;
+  updatedAt: string;
+}
+
+export interface AdminLoginLog {
+  id: string;
+  mobile: string;
+  operatorName: string;
+  status: 'success' | 'failed';
+  reason: string;
+  ipAddress: string;
+  userAgent: string;
+  timestamp: string;
 }
 
 export interface AllowedBuyer {
@@ -16,9 +43,14 @@ export interface AllowedBuyer {
   phoneHash: string;
   customerName: string;
   firmName: string;
+  email: string;
   city: string;
+  address: string;
+  gstNumber: string;
   notes: string;
   isActive: boolean;
+  lastLoginAt?: string | null;
+  loginCount?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -88,6 +120,7 @@ export interface OrderLineItem {
   packSize: number;
   quantity: number;
   lineTotal: number;
+  imageUrl?: string;
 }
 
 export interface WholesaleOrder {

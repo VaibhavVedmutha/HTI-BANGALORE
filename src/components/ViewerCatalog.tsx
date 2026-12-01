@@ -3,6 +3,8 @@ import {
   ArrowUpDown,
   Check,
   Eye,
+  ImageDown,
+  MessageCircle,
   Package,
   Search,
   ShoppingBag,
@@ -17,6 +19,12 @@ import type {
   WholesaleOrder,
 } from '../types';
 import { formatCurrency } from '../lib/catalogData';
+import {
+  buildWhatsAppOrderText,
+  buildWhatsAppOrderUrl,
+  downloadOrderSheetImage,
+  type OrderSheetPayload,
+} from '../lib/orderSheetImage';
 import { ProductImage } from './ProductImage';
 
 interface ViewerCatalogProps {
@@ -53,6 +61,15 @@ export function ViewerCatalog({
   const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(null);
+
+  const productImageMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of products) {
+      map.set(p.id, p.imageUrl);
+    }
+    return map;
+  }, [products]);
 
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = { all: products.length };
@@ -131,12 +148,48 @@ export function ViewerCatalog({
     };
   };
 
+  const buildPayloadFromOrder = (order: WholesaleOrder): OrderSheetPayload => ({
+    orderNumber: order.orderNumber,
+    dateLabel: order.createdAt
+      ? new Date(order.createdAt).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : undefined,
+    firmName: order.firmName,
+    buyerName: order.buyerName,
+    phone: order.phone,
+    city: order.city,
+    gstNumber: order.gstNumber,
+    notes: order.notes,
+    items: (order.items || []).map((item) => ({
+      sku: item.sku,
+      productName: item.productName,
+      categoryName: item.categoryName,
+      packSize: item.packSize,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      lineTotal: item.lineTotal,
+      imageUrl: item.imageUrl || productImageMap.get(item.productId) || '',
+    })),
+    settings,
+  });
+
+  const handleDownloadOrderImage = async (order: WholesaleOrder) => {
+    setDownloadingOrderId(order.id);
+    try {
+      await downloadOrderSheetImage(buildPayloadFromOrder(order));
+    } finally {
+      setDownloadingOrderId(null);
+    }
+  };
+
   if (activeSection === 'orders') {
     return (
       <main className="max-w-7xl mx-auto px-6 py-8">
         <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200">
           <div>
-            <p className="text-xs text-slate-500 mb-1">Dealer Account</p>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
               My Wholesale Orders
             </h1>
@@ -160,6 +213,11 @@ export function ViewerCatalog({
             {buyerOrders.map((order) => {
               const isOpen = expandedOrderId === order.id;
               const items = order.items || [];
+              const orderPayload = buildPayloadFromOrder(order);
+              const orderWhatsAppUrl = buildWhatsAppOrderUrl(
+                settings.contactPhone,
+                buildWhatsAppOrderText(orderPayload)
+              );
               return (
                 <div
                   key={order.id}
@@ -196,13 +254,36 @@ export function ViewerCatalog({
                   </button>
 
                   {isOpen && (
-                    <div className="px-6 py-4 bg-slate-50 border-t border-slate-200">
+                    <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 space-y-4">
+                      <div className="flex flex-wrap items-center justify-end gap-2.5">
+                        <button
+                          type="button"
+                          disabled={downloadingOrderId === order.id}
+                          onClick={() => void handleDownloadOrderImage(order)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F4C81] bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                        >
+                          <ImageDown className="w-3.5 h-3.5" />
+                          {downloadingOrderId === order.id
+                            ? 'Generating PNG...'
+                            : 'Download Order Sheet Image'}
+                        </button>
+                        <a
+                          href={orderWhatsAppUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] rounded-lg transition-colors"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Send on WhatsApp
+                        </a>
+                      </div>
+
                       <div className="overflow-x-auto">
                         <table className="w-full text-sm">
                           <thead>
                             <tr className="text-left text-xs text-slate-500 border-b border-slate-200">
-                              <th className="pb-2 font-medium">SKU</th>
                               <th className="pb-2 font-medium">Product</th>
+                              <th className="pb-2 font-medium">SKU</th>
                               <th className="pb-2 font-medium text-right">Qty</th>
                               <th className="pb-2 font-medium text-right">Rate</th>
                               <th className="pb-2 font-medium text-right">Total</th>
@@ -211,19 +292,29 @@ export function ViewerCatalog({
                           <tbody className="divide-y divide-slate-200">
                             {items.map((item) => (
                               <tr key={item.id}>
-                                <td className="py-2 font-mono text-xs text-slate-600">
+                                <td className="py-2.5">
+                                  <div className="flex items-center gap-3">
+                                    <ProductImage
+                                      src={item.imageUrl || productImageMap.get(item.productId) || ''}
+                                      alt={item.productName}
+                                      sku={item.sku}
+                                      className="w-12 h-10 rounded-md border border-slate-200 shrink-0"
+                                    />
+                                    <span className="text-slate-900 font-medium">
+                                      {item.productName}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="py-2.5 font-mono text-xs text-slate-600">
                                   {item.sku}
                                 </td>
-                                <td className="py-2 text-slate-900 font-medium">
-                                  {item.productName}
-                                </td>
-                                <td className="py-2 text-right font-mono tabular-nums">
+                                <td className="py-2.5 text-right font-mono tabular-nums">
                                   {item.quantity} pcs
                                 </td>
-                                <td className="py-2 text-right font-mono tabular-nums">
+                                <td className="py-2.5 text-right font-mono tabular-nums">
                                   {formatCurrency(item.unitPrice, settings.currencySymbol)}
                                 </td>
-                                <td className="py-2 text-right font-mono font-semibold tabular-nums">
+                                <td className="py-2.5 text-right font-mono font-semibold tabular-nums">
                                   {formatCurrency(item.lineTotal, settings.currencySymbol)}
                                 </td>
                               </tr>
@@ -242,6 +333,13 @@ export function ViewerCatalog({
     );
   }
 
+  const shopContactLine = [
+    settings.location,
+    settings.contactPhone ? `Mob: ${settings.contactPhone}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <main className="max-w-7xl mx-auto px-6 py-6 space-y-6">
       {/* Compact Shop Identity Strip */}
@@ -249,9 +347,9 @@ export function ViewerCatalog({
         <h1 className="text-xl font-bold text-slate-900 tracking-tight">
           {settings.shopName}
         </h1>
-        <p className="text-xs font-mono text-slate-600">
-          {settings.location} · Mob: {settings.contactPhone}
-        </p>
+        {shopContactLine && (
+          <p className="text-xs font-mono text-slate-600">{shopContactLine}</p>
+        )}
       </div>
 
       {/* Categories & Filtering Section */}
